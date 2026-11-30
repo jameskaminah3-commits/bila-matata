@@ -800,9 +800,10 @@ test("phones and browsers for alerts: each business reads only its own people's"
 test("the monthly performance report is kept once per business and month, from 07:00 on the 1st", async () => {
   const { sendMonthlyReports, monthOf } = await import("../../src/reports/performance.ts");
   // The 1st of next month, 08:00 in Nairobi: this month's report is due.
-  const now = new Date();
-  const first = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1, 5, 0, 0));
-  const month = monthOf(now, "Africa/Nairobi");
+  // This month is Nairobi's (in the last hours of a UTC month it's already the next one there).
+  const month = monthOf(new Date(), "Africa/Nairobi");
+  const [year, number] = month.split("-").map(Number);
+  const first = new Date(Date.UTC(year, number, 1, 5, 0, 0));
   await ownerPool().query("delete from performance_reports where business_id = 'acme'");
   assert.ok(await sendMonthlyReports(first, "https://bilamatata.example") >= 1);
   const { rows } = await ownerPool().query("select month, report, sent_to from performance_reports where business_id = 'acme'");
