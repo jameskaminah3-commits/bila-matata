@@ -225,10 +225,40 @@ test("a stay's poster has its own code: counted for that stay, and its guest get
 
   // The business sees what the stay brought; another business sees nothing of it.
   const door = await staff("kibanda", "GET", "/front-door");
-  assert.deepEqual(door.body.stays, [{ stay: "Nyali Sunset", scans: 1, chats: 1, orders: 1 }]);
+  assert.deepEqual(door.body.stays, [{ stay: "Nyali Sunset", place: null, scans: 1, chats: 1, orders: 1 }]);
   assert.equal(door.body.stay_perk, "A free welcome shot with your first order");
   assert.equal(door.body.delivers, true);
   assert.deepEqual((await staff("palm", "GET", "/front-door")).body.stays, []);
+});
+
+test("a numbered stay poster counts from its first scan; once the team notes where it went up, Zaina and the team use the place", async () => {
+  // Scanned before anyone noted where it went: counted, and Zaina asks where they're staying.
+  await page("/q/kibanda?stay=Poster+17");
+  const opened = await fetch(`${BASE}/v1/sessions`, { method: "POST", headers: { "content-type": "application/json", origin: BASE }, body: JSON.stringify({ business: "kibanda", via: "qr", stay: "Poster 17" }) });
+  const { token, session_id: sessionId } = await opened.json() as { token: string; session_id: string };
+  const say = async (message: string) => ((await (await fetch(`${BASE}/v1/chat`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}`, origin: BASE }, body: JSON.stringify({ message, stay: "Poster 17" }) })).json()) as { reply: string }).reply;
+  assert.equal(await say(`TEST:has64 ${b64("which one isn't recorded")}`), "yes");
+
+  // The team notes where it went up: plain words only, managers and up, and only for their own business.
+  assert.equal((await staff("kibanda", "PUT", "/front-door/stays", { stay: "Poster 17", place: "<b>x</b>" })).status, 400);
+  assert.equal((await staff("kibanda", "PUT", "/front-door/stays", { stay: "<script>", place: "Bahari Guest House" })).status, 400);
+  const noted = await staff("kibanda", "PUT", "/front-door/stays", { stay: "Poster 17", place: "Bahari Guest House" });
+  assert.equal(noted.status, 200, JSON.stringify(noted.body));
+  assert.equal(await say(`TEST:has64 ${b64('scanned the poster at "Bahari Guest House"')}`), "yes");
+  await say("One masala chips please. I'm Otieno, 0722 333 666");
+  const placed = said(await say(`TEST:raw64 place_order ${b64({ items: [{ id: ids["Masala chips"], quantity: 1 }], name: "Otieno", phone: "0722 333 666", fulfilment: "delivery", delivery_area: "Kilimani", address: "Bahari Guest House, room 2", pay_on_delivery: true })}`));
+  assert.equal(placed.ok, true, JSON.stringify(placed));
+  const listed = await staff("kibanda", "GET", "/orders?filter=active");
+  const order = listed.body.orders.find((entry: { stay?: string }) => entry.stay === "Poster 17");
+  assert.equal(order?.stay_place, "Bahari Guest House", "the team sees the place, not the poster's number");
+  const row = (await staff("kibanda", "GET", "/front-door")).body.stays.find((entry: { stay: string }) => entry.stay === "Poster 17");
+  assert.deepEqual(row, { stay: "Poster 17", place: "Bahari Guest House", scans: 1, chats: 1, orders: 1 });
+  // A poster noted before its first scan shows too; clearing it takes it off.
+  await staff("kibanda", "PUT", "/front-door/stays", { stay: "Poster 42", place: "Coral Villas" });
+  assert.ok((await staff("kibanda", "GET", "/front-door")).body.stays.some((entry: { stay: string; place: string }) => entry.stay === "Poster 42" && entry.place === "Coral Villas"));
+  await staff("kibanda", "PUT", "/front-door/stays", { stay: "Poster 42", place: null });
+  assert.ok(!(await staff("kibanda", "GET", "/front-door")).body.stays.some((entry: { stay: string }) => entry.stay === "Poster 42"));
+  assert.deepEqual((await staff("palm", "GET", "/front-door")).body.stays, [], "another business sees none of it");
 });
 
 test("without a spot, delivery rules apply as before; and the page without one clears it", async () => {

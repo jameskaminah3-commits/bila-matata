@@ -20,6 +20,12 @@ import { Button, ErrorLine, Field, Message, Toggle, useAction, useLoad } from ".
 const MAX_NUMBERED = 200;
 /** The most stays' posters in one print run: one page each. */
 const MAX_STAYS = 50;
+/** The most numbered stay posters in one run (Poster 1 to 200), for stays not chosen yet. */
+const MAX_STAY_POSTERS = 200;
+/** A poster printed before anyone knew which stay it would go to. */
+const isNumberedPoster = (stay: string) => /^Poster \d{1,4}$/.test(stay);
+/** One stay's poster: its code, and what it says. A numbered poster has no stay name yet, only its number. */
+type StayPoster = { stay: string; svg: string; label: string | null; number: number | null };
 /** A table's or a stay's name in a code: short and plain (the service checks it the same way). */
 const PLAIN_LABEL = /^[\p{L}\p{N}][\p{L}\p{N} #.\-\/']{0,29}$/u;
 
@@ -57,7 +63,7 @@ export type Door = {
   /** Whether the business has delivery areas set, so a stay's guest can order to their door. */
   delivers?: boolean;
   /** Each stay's scans, chats and orders over the last 30 days, best first. */
-  stays?: Array<{ stay: string; scans: number; chats: number; orders: number }>;
+  stays?: Array<{ stay: string; place: string | null; scans: number; chats: number; orders: number }>;
   browse: string | null;
   stats: { days: number; qr: { visits: number; chats: number }; link: { visits: number; chats: number }; card: { visits: number; chats: number } };
 };
@@ -102,9 +108,14 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
   const numberedAction = useAction();
   // Posters for stays nearby: one page each, each with its own code (?stay=Nyali+Sunset).
   const [stayNames, setStayNames] = useState("");
+  // Named stays, or numbered posters ("Poster 1" to "Poster 200") for stays not chosen yet, placed and named later.
+  const [stayMode, setStayMode] = useState<"named" | "numbered">("named");
+  const [stayRun, setStayRun] = useState({ start: 1, count: 20 });
   const [perk, setPerk] = useState<string | null>(null);
-  const [stayPosters, setStayPosters] = useState<Array<{ stay: string; svg: string }> | null>(null);
+  const [stayPosters, setStayPosters] = useState<StayPoster[] | null>(null);
   const stayAction = useAction();
+  const [placing, setPlacing] = useState({ number: "", place: "" });
+  const placeAction = useAction();
   const [classic, setClassic] = useState(false);
   const action = useAction();
   const route = useAction();
@@ -294,23 +305,34 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
           event.preventDefault();
           const names = [...new Set(stayNames.split(/\n/).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean))];
           const wanted = offer.replace(/\s+/g, " ").trim();
+          const count = Math.round(stayRun.count);
+          const start = Math.round(stayRun.start);
           void stayAction.run(async () => {
-            if (!names.length) throw new Error("Write the name of at least one stay, one per line.");
-            if (names.length > MAX_STAYS) throw new Error(`Print up to ${MAX_STAYS} stays at a time.`);
-            const odd = names.find((name) => !PLAIN_LABEL.test(name));
-            if (odd) throw new Error(`"${odd}": use up to 30 letters, numbers and spaces (no & or emoji).`);
+            let entries: Array<{ stay: string; label: string | null; number: number | null }>;
+            if (stayMode === "numbered") {
+              if (!(start >= 1 && start <= 9999)) throw new Error("Start from a number between 1 and 9999.");
+              if (!(count >= 1 && count <= MAX_STAY_POSTERS) || start + count - 1 > 9999) throw new Error(`Print 1 to ${MAX_STAY_POSTERS} at a time.`);
+              entries = Array.from({ length: count }, (_, index) => ({ stay: `Poster ${start + index}`, label: null, number: start + index }));
+            } else {
+              if (!names.length) throw new Error("Write the name of at least one stay, one per line, or choose numbered posters.");
+              if (names.length > MAX_STAYS) throw new Error(`Print up to ${MAX_STAYS} stays at a time.`);
+              const odd = names.find((name) => !PLAIN_LABEL.test(name) || isNumberedPoster(name));
+              if (odd) throw new Error(`"${odd}": use up to 30 letters, numbers and spaces (no & or emoji).`);
+              entries = names.map((name) => ({ stay: name, label: name, number: null }));
+            }
             if (wanted && (wanted.length < 2 || wanted.length > 100)) throw new Error("Keep the guest offer to 100 characters.");
             // The offer is printed and told to the assistant: saved first, so what guests read is what she confirms.
             if (canEdit && wanted !== (door.stay_perk ?? "")) {
               await api("PATCH", businessPath(props.businessId, "/settings"), { stayPerk: wanted || null });
               setDoor({ ...door, stay_perk: wanted || null });
             }
-            const posters: Array<{ stay: string; svg: string }> = [];
-            for (let first = 0; first < names.length; first += 10) {
-              posters.push(...await Promise.all(names.slice(first, first + 10).map(async (stay) => {
-                const response = await fetch(`/c/${encodeURIComponent(props.businessId)}/qr.svg?stay=${encodeURIComponent(stay).replace(/%20/g, "+")}`);
+            // The codes are made ten at a time, so a long run stays gentle on a slow phone and on the service.
+            const posters: StayPoster[] = [];
+            for (let first = 0; first < entries.length; first += 10) {
+              posters.push(...await Promise.all(entries.slice(first, first + 10).map(async (entry) => {
+                const response = await fetch(`/c/${encodeURIComponent(props.businessId)}/qr.svg?stay=${encodeURIComponent(entry.stay).replace(/%20/g, "+")}`);
                 if (!response.ok) throw new Error("Couldn't make the codes. Please try again.");
-                return { stay, svg: await response.text() };
+                return { ...entry, svg: await response.text() };
               })));
             }
             setNumbered(null);
@@ -318,29 +340,71 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
             setSheet("stays");
           });
         }}>
-          <div className="form-grid">
+          <div className="segmented" role="group" aria-label="Which stays">
+            <button type="button" aria-pressed={stayMode === "named"} onClick={() => setStayMode("named")}>I know the stays</button>
+            <button type="button" aria-pressed={stayMode === "numbered"} onClick={() => setStayMode("numbered")}>Numbered, place them later</button>
+          </div>
+          {stayMode === "named" ? (
             <Field label="Stays, one per line" hint={`Up to ${MAX_STAYS}. Each gets its own page and code; ask your print shop for as many copies of each as you need.`} wide>
               <textarea rows={4} value={stayNames} onChange={(event) => setStayNames(event.target.value)} placeholder={"Nyali Sunset Apartments\nBahari Guest House"} />
             </Field>
-            <Field label="Guest offer (optional)" hint={`Printed on the poster and told to ${door.assistant}, so she confirms it. For example: A free welcome shot with your first order.`} wide>
-              <input value={offer} maxLength={100} disabled={!canEdit} onChange={(event) => setPerk(event.target.value)} placeholder="A free welcome shot with your first order" />
-            </Field>
-          </div>
+          ) : (
+            <>
+              <p className="muted small">Not sure yet which stays will take them? Print numbered posters (No. 001, 002…), each with its own code. When one goes up, note where below: its scans count from day one, and {door.assistant} uses the stay's name once you've noted it.</p>
+              <div className="form-grid">
+                <Field label="Start at"><input type="number" min={1} max={9999} value={stayRun.start} onChange={(event) => setStayRun({ ...stayRun, start: Number(event.target.value) })} /></Field>
+                <Field label="How many"><input type="number" min={1} max={MAX_STAY_POSTERS} value={stayRun.count} onChange={(event) => setStayRun({ ...stayRun, count: Number(event.target.value) })} /></Field>
+              </div>
+            </>
+          )}
+          <Field label="Guest offer (optional)" hint={`Printed on the poster and told to ${door.assistant}, so she confirms it. For example: A free welcome shot with your first order.`} wide>
+            <input value={offer} maxLength={100} disabled={!canEdit} onChange={(event) => setPerk(event.target.value)} placeholder="A free welcome shot with your first order" />
+          </Field>
           <Message message={stayAction.message} />
           <div className="actions start">
             <button type="submit" className="button primary small" disabled={stayAction.busy}>Print stay posters</button>
           </div>
+          <p className="muted small">Full-bleed A4: ask the print shop to print edge to edge on 250–300 gsm matte or satin card. It also prints well at A5 for a fridge or a welcome pack.</p>
         </form>
+        {canEdit ? (
+          <form className="place-poster" onSubmit={(event) => {
+            event.preventDefault();
+            const number = Number.parseInt(placing.number, 10);
+            void placeAction.run(async () => {
+              if (!(number >= 1 && number <= 9999)) throw new Error("Write the poster's number, as printed at the bottom (No. 017 is 17).");
+              const place = placing.place.replace(/\s+/g, " ").trim();
+              await api("PUT", businessPath(props.businessId, "/front-door/stays"), { stay: `Poster ${number}`, place: place || null });
+              const stay = `Poster ${number}`;
+              const rest = (door.stays ?? []).filter((row) => row.stay !== stay);
+              const row = (door.stays ?? []).find((entry) => entry.stay === stay) ?? { stay, place: null, scans: 0, chats: 0, orders: 0 };
+              setDoor({ ...door, stays: place || row.scans || row.chats || row.orders ? [...rest, { ...row, place: place || null }] : rest });
+              setPlacing({ number: "", place: "" });
+            }, placing.place.trim() ? `Poster ${number} is noted at ${placing.place.trim()}.` : `Poster ${number} is no longer placed.`);
+          }}>
+            <h3 className="stays-heading">Note where a numbered poster went up</h3>
+            <div className="place-row">
+              <Field label="Poster No."><input inputMode="numeric" value={placing.number} onChange={(event) => setPlacing({ ...placing, number: event.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder="17" /></Field>
+              <Field label="Is at"><input value={placing.place} maxLength={60} onChange={(event) => setPlacing({ ...placing, place: event.target.value })} placeholder="Nyali Sunset Apartments" /></Field>
+              <button type="submit" className="button secondary small" disabled={placeAction.busy}>Save</button>
+            </div>
+            <Message message={placeAction.message} />
+          </form>
+        ) : null}
         <h3 className="stays-heading">Which stays bring you guests</h3>
         <p className="muted small">The last {door.stats.days} days. Orders count those not cancelled.</p>
         {door.stays?.length ? (
           <div className="table-wrap">
             <table className="table">
               <thead><tr><th scope="col">Stay</th><th scope="col" className="number">Scans</th><th scope="col" className="number">Chats</th><th scope="col" className="number">Orders</th></tr></thead>
-              <tbody>{door.stays.map((row) => <tr key={row.stay}><td>{row.stay}</td><td className="number">{row.scans}</td><td className="number">{row.chats}</td><td className="number">{row.orders}</td></tr>)}</tbody>
+              <tbody>{door.stays.map((row) => (
+                <tr key={row.stay}>
+                  <td>{row.place ?? (isNumberedPoster(row.stay) ? <span className="muted">Not placed yet</span> : row.stay)}{isNumberedPoster(row.stay) ? <span className="muted small"> · No. {row.stay.slice(7).padStart(3, "0")}</span> : null}</td>
+                  <td className="number">{row.scans}</td><td className="number">{row.chats}</td><td className="number">{row.orders}</td>
+                </tr>
+              ))}</tbody>
             </table>
           </div>
-        ) : <p className="muted small">Nothing yet: each stay shows here after its poster's first scan.</p>}
+        ) : <p className="muted small">Nothing yet: each stay shows here after its poster's first scan, or once you note where a numbered poster went up.</p>}
       </section>
 
       <section className="card">
@@ -401,11 +465,15 @@ export function captionFor(browse: string | null, kind: string | undefined, chat
  * everything fits.
  */
 function fitPoster(): void {
-  for (const poster of Array.from(document.querySelectorAll<HTMLElement>(".print-root .print-poster"))) {
+  for (const poster of Array.from(document.querySelectorAll<HTMLElement>(".print-root .print-poster, .print-root .print-stay"))) {
     const qr = poster.querySelector<HTMLElement>(".print-qr");
     if (!qr) continue;
-    for (let size = 100; poster.scrollHeight > poster.clientHeight + 1 && size > 64; ) {
-      size -= 4;
+    // A stay's poster starts from its own size (its code sits beside the offer) and stays large enough for across a room.
+    const stay = poster.classList.contains("print-stay");
+    let size = stay ? Math.round(qr.getBoundingClientRect().width * 25.4 / 96) : 100;
+    const least = stay ? 46 : 64;
+    while (poster.scrollHeight > poster.clientHeight + 1 && size > least) {
+      size -= 2;
       qr.style.width = qr.style.height = `${size}mm`;
     }
   }
@@ -414,13 +482,16 @@ function fitPoster(): void {
 /** The venue's own lettering (Playfair Display, Cinzel, Cormorant Garamond or Jost), loaded for the print; a serif stands in if it's slow. */
 async function loadPrintFont(print: Door["print"]): Promise<void> {
   if (!print || typeof FontFace === "undefined") return;
-  try {
-    const face = new FontFace("Print Display", `url(${print.font_url})`, { weight: String(print.font_weight) });
-    const loaded = await Promise.race([face.load(), new Promise<never>((_, reject) => setTimeout(() => reject(new Error("slow")), 2500))]);
-    document.fonts.add(loaded);
-  } catch {
-    // The serif fallback prints.
-  }
+  const load = async (family: string, url: string, weight: string) => {
+    try {
+      const face = new FontFace(family, `url(${url})`, { weight });
+      document.fonts.add(await Promise.race([face.load(), new Promise<never>((_, reject) => setTimeout(() => reject(new Error("slow")), 2500))]));
+    } catch {
+      // The fallback prints.
+    }
+  };
+  // With the studio's text face (Inter) for the stays' posters' small print; the system's sans stands in.
+  await Promise.all([load("Print Display", print.font_url, String(print.font_weight)), load("Print Text", "/site/font-text.woff2", "100 900")]);
 }
 
 const channels = (hex: string): [number, number, number] => {
@@ -463,7 +534,7 @@ function PrintPay(props: { pay: Door["pay"] }) {
 /** Small marks outside a sticker's corners, for the cutter. */
 const TrimMarks = () => <>{["tl", "tr", "bl", "br"].map((corner) => <i key={corner} className={`print-trim ${corner}`} aria-hidden="true" />)}</>;
 
-function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Array<{ spot: string; svg: string }> | null; stays?: Array<{ stay: string; svg: string }> | null }) {
+function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Array<{ spot: string; svg: string }> | null; stays?: StayPoster[] | null }) {
   const { door, sheet, look } = props;
   const chat = door.print?.chat !== false;
   const logo = <span className={`print-logo${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" /> : lettersOf(door.name)}</span>;
@@ -533,25 +604,7 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
           <div className="print-foot"><p className="print-address">{address}</p><p className="print-powered">{POWERED}</p></div>
         </div>
       ) : null}
-      {sheet === "stays" ? (props.stays ?? []).map((entry) => (
-        <div className="print-poster print-stay" key={entry.stay}>
-          {door.cover_url ? <img className="print-stay-cover" src={door.cover_url} alt="" /> : null}
-          <div className="print-stay-brand">
-            {logo}
-            <div className="print-card-names"><p className="print-name">{door.name}</p>{door.tagline ? <p className="print-tagline">{door.tagline}</p> : null}</div>
-          </div>
-          <p className="print-headline">{menu ? "Hungry tonight?" : "Staying nearby?"}</p>
-          <p className="print-sub">
-            {door.delivers
-              ? `${door.name} delivers to your door here at ${entry.stay}. Or come over and join us.`
-              : menu ? `See our menu and what's on tonight${chat ? `, or ask ${door.assistant} anything` : ""}. Then come over and join us.` : `See what we offer${chat ? `, or ask ${door.assistant} anything` : ""}. Then come over and join us.`}
-          </p>
-          {door.stay_perk ? <p className="print-perk"><span className="print-perk-label">Guest offer</span><span>{door.stay_perk}</span></p> : null}
-          <div className="print-frame"><img className="print-qr" src={svgUri(entry.svg)} alt="" /><span className="print-caption">{door.delivers && chat ? "Scan to order" : caption}</span></div>
-          <p className="print-steps">1. Open your phone's camera&nbsp;&nbsp;·&nbsp;&nbsp;2. Point it at the code&nbsp;&nbsp;·&nbsp;&nbsp;3. Tap the link</p>
-          <div className="print-foot"><p className="print-stay-code">For guests at {entry.stay}</p><p className="print-powered">{POWERED}</p></div>
-        </div>
-      )) : null}
+      {sheet === "stays" ? (props.stays ?? []).map((entry) => <StayPosterPage key={entry.stay} door={door} entry={entry} menu={menu} chat={chat} caption={caption} address={address} />) : null}
       {sheet === "cards" ? (numbered ? chunk(numbered, 2) : [[undefined, undefined]]).map((pair, page) => (
         <div className="print-cards" key={page}>{pair.map((entry, index) => card(page * 2 + index, entry))}</div>
       )) : null}
@@ -559,5 +612,51 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
         <div className="print-stickers" key={page}>{group.map((entry, index) => sticker(page * 6 + index, entry))}</div>
       )) : null}
     </div>
+  );
+}
+
+/**
+ * A stay's poster: full-bleed A4, the venue's photo fading into the page,
+ * its logo on the photo's edge, who it's for, the offer as a ticket, and
+ * the code in a framed card. A numbered poster carries its number for the
+ * team ("No. 017") and speaks to any guest staying nearby.
+ */
+function StayPosterPage(props: { door: Door; entry: StayPoster; menu: boolean; chat: boolean; caption: string; address: string }) {
+  const { door, entry, menu, chat } = props;
+  const delivers = Boolean(door.delivers) && chat;
+  const points = [
+    delivers ? "Delivered to your door" : null,
+    menu ? "The full menu and what's on tonight" : "Everything we offer, with prices",
+    chat ? `Ask ${door.assistant} anything, day or night` : null,
+    "Or come over and join us",
+  ].filter((point): point is string => Boolean(point)).slice(0, 3);
+  return (
+    <section className={`print-stay${door.cover_url ? " with-photo" : ""}`}>
+      <div className="ps-hero" aria-hidden="true">{door.cover_url ? <img src={door.cover_url} alt="" /> : null}</div>
+      <div className="ps-body">
+        <span className={`ps-logo${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" /> : lettersOf(door.name)}</span>
+        <p className="ps-name">{door.name}</p>
+        {door.tagline ? <p className="ps-tagline">{door.tagline}</p> : null}
+        <p className="ps-eyebrow"><i aria-hidden="true" />{entry.label ? `For guests at ${entry.label}` : "For guests staying nearby"}<i aria-hidden="true" /></p>
+        <p className="ps-headline">{menu ? <>Hungry <em>tonight?</em></> : <>Staying <em>nearby?</em></>}</p>
+        <p className="ps-sub">{delivers ? "Order on your phone and we'll bring it to your door." : menu ? "See our menu and what's on tonight, then come over." : "See what we offer, then come over and see us."}</p>
+        <div className="ps-split">
+          <div className="ps-left">
+            {door.stay_perk ? <div className="ps-ticket"><span className="ps-ticket-label">Guest offer</span><span className="ps-ticket-text">{door.stay_perk}</span></div> : null}
+            <ul className="ps-points">{points.map((point) => <li key={point}>{point}</li>)}</ul>
+          </div>
+          <div className="ps-code">
+            {["tl", "tr", "bl", "br"].map((corner) => <i key={corner} className={`ps-corner ${corner}`} aria-hidden="true" />)}
+            <img className="print-qr" src={svgUri(entry.svg)} alt="" />
+            <span className="ps-call">{delivers ? "Scan to order" : props.caption}</span>
+          </div>
+        </div>
+      </div>
+      <div className="ps-foot">
+        <span>{props.address}</span>
+        <span className="ps-no">{entry.number ? `No. ${String(entry.number).padStart(3, "0")}` : ""}</span>
+        <span>Powered by Bila Matata</span>
+      </div>
+    </section>
   );
 }

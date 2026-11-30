@@ -19,7 +19,7 @@ type Order = {
   customer: { name: string; phone: string | null; email: string | null; notes: string | null };
   lines: Array<{ item_id: string; name: string; quantity: number; price: string; line_total: string | null }>;
   subtotal: string; delivery_fee: string; total: string; paid: string; paid_minor: number; due: string;
-  pay_on_delivery: boolean; priced_by_team: boolean; fulfilment: "delivery" | "collection"; spot: string | null; stay?: string | null; zone: string | null; address: string | null; wanted: string | null;
+  pay_on_delivery: boolean; priced_by_team: boolean; fulfilment: "delivery" | "collection"; spot: string | null; stay?: string | null; stay_place?: string | null; zone: string | null; address: string | null; wanted: string | null;
   hold_expires_at: string | null; conflict: string | null; cancel_reason: string | null; code_to_check: boolean; pay_link: string; session_id: string | null; customer_id: string | null; created_at: string;
 };
 type Payment = { id: string; method: string; status: string; amount: string; code: string | null };
@@ -113,7 +113,7 @@ function OrderCard(props: { order: Order; businessId: string; busy: boolean; act
     <article className="card lead">
       <div className="lead-head">
         <div>
-          <h2>{order.customer.name} <span className="chip">{order.reference}</span> <span className={`chip ${status.tone}`}>{status.text}</span>{order.spot ? <span className="chip warn">{order.spot}</span> : null}{order.stay ? <span className="chip" title="From the poster at this stay">Stay guest · {order.stay}</span> : null}</h2>
+          <h2>{order.customer.name} <span className="chip">{order.reference}</span> <span className={`chip ${status.tone}`}>{status.text}</span>{order.spot ? <span className="chip warn">{order.spot}</span> : null}{order.stay ? <span className="chip" title="From the business's poster at this stay">Stay guest · {order.stay_place ?? order.stay}</span> : null}</h2>
           <p className="muted small">{timeAgo(order.created_at)}{order.wanted ? ` · wanted ${order.wanted}` : ""}</p>
         </div>
       </div>

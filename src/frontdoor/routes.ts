@@ -19,6 +19,7 @@
 //
 //   Its team, from the dashboard (/v1/staff/businesses/:businessId/…):
 //   GET    front-door                 viewer   the address, the QR codes, where scans go, whether it's open, and how many came through it
+//   PUT    front-door/stays           manager  where a numbered stay poster went up ({ stay: "Poster 17", place }; null clears)
 //   GET    brand                      viewer   its pictures' addresses and size limits
 //   PUT    brand/:kind                manager  a new logo or cover (the picture itself as the request body)
 //   DELETE brand/:kind                manager  remove it
@@ -43,7 +44,7 @@ import { TITLE_FONTS, TITLE_FONT_KEYS, type TitleFont } from "./title-fonts.ts";
 import { cachedDoorCatalogue, catalogueKind, doorCatalogue } from "./catalogue.ts";
 import { capabilitiesOf } from "../capabilities/catalog.ts";
 import { cleanSpot } from "./spot.ts";
-import { cleanStay, recordStayVisit, stayStats } from "./stay.ts";
+import { cleanPlace, cleanStay, isNumberedPoster, recordStayVisit, setStayPlace, stayStats } from "./stay.ts";
 import { whatsOnView } from "../whats-on/whats-on.ts";
 import { businessOrigin, canBeSubdomain, subdomainsOn } from "./subdomains.ts";
 import { qrSvg } from "./qr.ts";
@@ -97,7 +98,7 @@ export function scanDestination(input: { base: string; businessId: string; name:
     if (site) return { kind: "website", url: site };
   }
   if (input.choice === "whatsapp" && input.whatsapp && /^https:\/\/wa\.me\/\d{8,15}$/.test(input.whatsapp)) {
-    const hello = spot ? `Hi ${input.name}! I'm at ${spot}.` : stay ? `Hi ${input.name}! I'm staying at ${stay}.` : `Hi ${input.name}!`;
+    const hello = spot ? `Hi ${input.name}! I'm at ${spot}.` : stay ? (isNumberedPoster(stay) ? `Hi ${input.name}! I saw your poster where I'm staying.` : `Hi ${input.name}! I'm staying at ${stay}.`) : `Hi ${input.name}!`;
     return { kind: "whatsapp", url: `${input.whatsapp}?text=${encodeURIComponent(hello)}` };
   }
   return page;
@@ -328,6 +329,20 @@ export function registerFrontDoorRoutes(app: Express, config: PlatformConfig): v
       limits: { logo_kb: Math.round(BRAND_MAX_BYTES.logo / 1024), cover_kb: Math.round(BRAND_MAX_BYTES.cover / 1024) },
     };
   };
+
+  app.put(`${base}/front-door/stays`, staff, requireBusinessRole("manager"), async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const business = staffOf(req).business!;
+      const stay = cleanStay(req.body?.stay);
+      if (!stay) return res.status(400).json({ error: "invalid_stay", message: "Give the poster's code, like Poster 17." });
+      const place = cleanPlace(req.body?.place);
+      if (place === undefined) return res.status(400).json({ error: "invalid_place", message: "Write where it is in 2 to 60 characters, like Nyali Sunset Apartments." });
+      await setStayPlace(business.id, stay, place);
+      res.json({ stay, place });
+    } catch (error) {
+      next(error);
+    }
+  });
 
   app.get(`${base}/front-door`, staff, requireBusinessRole("viewer"), async (req: Request, res: Response, next: NextFunction) => {
     try {

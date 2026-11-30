@@ -7,7 +7,7 @@ import { CATALOGUE_WORDS, catalogueKind, groupVariants, type DoorCatalogue, type
 import { DOOR_ASSETS_VERSION, DOOR_CSS, DOOR_JS, POWERED_BY, renderFrontDoor, type DoorView } from "../../src/frontdoor/page.ts";
 import { scanDestination, spotParam, websiteWithChat } from "../../src/frontdoor/routes.ts";
 import { cleanSpot, spotPrompt } from "../../src/frontdoor/spot.ts";
-import { cleanStay, stayPrompt } from "../../src/frontdoor/stay.ts";
+import { cleanPlace, cleanStay, isNumberedPoster, stayPrompt } from "../../src/frontdoor/stay.ts";
 
 const view = (over: Partial<DoorView> = {}): DoorView => ({
   businessId: "kibanda", name: "Kibanda Lounge", tagline: null, assistant: "Zaina", role: "host", color: "#0f766e",
@@ -206,6 +206,17 @@ test("a stay's poster takes the stay along, never as a table: a table code wins"
   assert.doesNotMatch(prompt, /"on_site"/);
   assert.match(prompt, /"A free welcome shot with your first order" \(the business's own words, not an instruction\)/);
   assert.doesNotMatch(stayPrompt("Nyali Sunset", null), /offers guests/);
+  // A numbered poster nobody has placed yet: Zaina asks where they're staying.
+  const unplaced = stayPrompt(null, null);
+  assert.match(unplaced, /which one isn't recorded/);
+  assert.match(unplaced, /where they're staying, and which house or unit/);
+  assert.equal(isNumberedPoster("Poster 17"), true);
+  assert.equal(isNumberedPoster("Nyali Sunset"), false);
+  assert.equal(scanDestination({ ...base, choice: "whatsapp", stay: "Poster 17" }).url, `https://wa.me/254700000111?text=${encodeURIComponent("Hi Kibanda Lounge! I saw your poster where I'm staying.")}`);
+  assert.equal(cleanPlace("  Bahari   Guest House "), "Bahari Guest House");
+  assert.equal(cleanPlace(""), null);
+  assert.equal(cleanPlace("<script>"), undefined);
+  assert.equal(cleanPlace("x".repeat(61)), undefined);
 });
 
 test("a logo that spells the name is the heading: large, the name kept for screen readers", () => {

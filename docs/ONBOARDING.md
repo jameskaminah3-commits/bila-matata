@@ -255,6 +255,14 @@ cancellation before going live.
   for 30 days, so the business knows which hosts are worth keeping. Place
   posters only in stays inside the delivery areas, and only with the
   host's permission.
+  Not sure yet which stays will take them? Choose **Numbered, place them
+  later**: up to 200 posters (No. 001 to 200), each with its own code
+  (`?stay=Poster+17`), speaking to any guest staying nearby. When one goes
+  up, note it under *Note where a numbered poster went up* ("17 is at
+  Bahari Guest House"): its scans count from day one, Zaina asks a guest
+  where they're staying until it's noted and uses the place after, and
+  orders show the place. The poster prints full-bleed A4 (edge to edge,
+  250–300 gsm matte or satin card); it scales well to A5.
 - Every page and printed card says *Powered by Bila Matata*
   (bilamatata.com).
 - **Business cards** (Settings): included with their plan. Download the

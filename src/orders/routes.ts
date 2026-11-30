@@ -23,6 +23,7 @@
 //
 // Every change the team makes is told to the customer by itself (notices.ts).
 
+import { stayPlaces } from "../frontdoor/stay.ts";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { and, eq } from "drizzle-orm";
 import type { PlatformConfig } from "../config.ts";
@@ -259,8 +260,9 @@ export function registerOrderRoutes(app: Express, config: PlatformConfig): void 
 
   app.get(`${base}/orders`, ...role("viewer"), handle(async (req, res, { business }) => {
     const filter = (orderFilters as string[]).includes(String(req.query.filter)) ? req.query.filter as OrderFilter : "needs_you";
-    const [list, counts] = await Promise.all([listOrders(business.id, filter), orderCounts(business.id)]);
-    res.json({ orders: list.map(publicOrder), counts: { needs_you: counts.needsYou, active: counts.active } });
+    const [list, counts, places] = await Promise.all([listOrders(business.id, filter), orderCounts(business.id), stayPlaces(business.id)]);
+    // A stay guest's order says where they're staying, by the place the team noted for a numbered poster.
+    res.json({ orders: list.map((order) => ({ ...publicOrder(order), ...(order.stay && places.has(order.stay) ? { stay_place: places.get(order.stay) } : {}) })), counts: { needs_you: counts.needsYou, active: counts.active } });
   }));
 
   app.get(`${base}/orders/:orderId`, ...role("viewer"), handle(async (req, res, { business }) => {

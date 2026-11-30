@@ -603,26 +603,70 @@ table.lines tr.total th, table.lines tr.total td { font-weight: 700; border-top:
 .print-trim.bl { bottom: -4.5mm; left: -4.5mm; border-right-width: .2mm; border-top-width: .2mm; }
 .print-trim.br { bottom: -4.5mm; right: -4.5mm; border-left-width: .2mm; border-top-width: .2mm; }
 
-/* A stay's poster: one page each, a photo of the place at the top when there is one, the guest offer in the accent. */
+/* A stay's poster: full-bleed A4 (its own page, no margin), the venue's photo fading into the page,
+   the logo on the photo's edge, the offer as a ticket, the code in a framed card. Gold reads as
+   foil through fine gradients; everything sits 14mm in from the edge, safe for the trimmer. */
+.print-root.stays { width: 210mm; --print-text: "Print Text", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.print-root.stays.look-ivory { --print-surface: #fbf8f1; --print-ink: #17130d; --print-muted: #6b6253; --print-line: #e4dccb; }
+.print-root.stays.look-lounge { --print-surface: #0e0c09; --print-ink: #f6f0e4; --print-muted: #b9ad96; --print-line: #3a3226; }
+.print-stay { page: stay-poster; position: relative; width: 210mm; height: 297mm; overflow: hidden; display: flex; flex-direction: column; background: var(--print-surface); font-family: var(--print-text); color: var(--print-ink); break-inside: avoid; page-break-inside: avoid; }
 .print-stay + .print-stay { break-before: page; page-break-before: always; }
-.print-stay { padding-top: 0; }
-.print-stay:not(:has(.print-stay-cover)) { padding-top: 10mm; }
-.print-stay-cover { display: block; width: calc(100% + 28mm); max-width: none; height: 62mm; margin: 0 -14mm; object-fit: cover; border-radius: 3.5mm 3.5mm 0 0; flex: none; }
-.print-stay-brand { display: flex; align-items: center; justify-content: center; gap: 4mm; margin-top: 7mm; text-align: left; }
-.print-stay-brand .print-logo { width: 16mm; height: 16mm; border-radius: 3.5mm; font-size: 7mm; }
-.print-stay .print-name { font-size: 8mm; }
-.print-stay .print-headline { font-size: 15mm; margin-top: 6mm !important; }
-.print-perk { display: grid; gap: 1mm; justify-items: center; margin-top: 5mm !important; padding: 3mm 7mm; border-radius: 3.5mm; background: var(--print-accent); color: var(--print-surface); font-size: 4.6mm; font-weight: 700; line-height: 1.3; max-width: 150mm; text-wrap: balance; }
-.print-perk-label { font-size: 2.9mm; letter-spacing: .16em; text-transform: uppercase; opacity: .85; }
-.print-stay .print-frame { margin-top: 6mm; }
-.print-stay-code { font-size: 3.4mm; font-weight: 600; color: var(--print-muted); }
+.print-stay::after { content: ""; position: absolute; inset: 6mm; border: .25mm solid var(--print-accent); opacity: .55; border-radius: 1.5mm; pointer-events: none; }
+.ps-hero { position: relative; flex: none; height: 96mm; overflow: hidden;
+  background: radial-gradient(120% 90% at 50% 100%, var(--print-accent) 0, transparent 62%), var(--print-surface); }
+.ps-hero::before { content: ""; position: absolute; inset: 0; opacity: .22;
+  background: repeating-conic-gradient(from -90deg at 50% 100%, var(--print-accent) 0deg .7deg, transparent .7deg 6deg); }
+.ps-hero img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; display: block; }
+.ps-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 38%, var(--print-surface) 99%); }
+.print-stay.with-photo .ps-hero::before { display: none; }
+.ps-body { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 16mm; margin-top: -15mm; }
+.ps-logo { display: grid; place-items: center; width: 27mm; height: 27mm; border-radius: 7mm; overflow: hidden; background: #ffffff; box-shadow: 0 0 0 .7mm var(--print-surface), 0 0 0 1.05mm var(--print-accent), 0 3mm 8mm rgba(0, 0, 0, .35); }
+.ps-logo img { width: 84%; height: 84%; object-fit: contain; }
+.ps-logo.letters { background: var(--print-surface); color: var(--print-accent); font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-size: 11mm; letter-spacing: .02em; }
+.ps-name { margin-top: 4mm !important; font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: 9.5mm; line-height: 1.05; color: var(--print-ink); }
+.ps-tagline { margin-top: 1.6mm !important; font-size: 2.9mm; font-weight: 600; letter-spacing: .28em; text-transform: uppercase; color: var(--print-muted); }
+.ps-eyebrow { display: flex; align-items: center; gap: 3.5mm; margin-top: 8mm !important; font-size: 3mm; font-weight: 700; letter-spacing: .26em; text-transform: uppercase; color: var(--print-accent); }
+.ps-eyebrow i { display: block; width: 16mm; height: .3mm; background: linear-gradient(90deg, transparent, var(--print-accent)); }
+.ps-eyebrow i:last-child { background: linear-gradient(90deg, var(--print-accent), transparent); }
+.ps-headline { margin-top: 3mm !important; font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: 19mm; line-height: 1; letter-spacing: -.01em; color: var(--print-ink); text-wrap: balance; }
+.ps-headline em { font-style: normal; color: var(--print-accent); }
+.ps-sub { margin-top: 3.5mm !important; max-width: 150mm; font-size: 4.4mm; line-height: 1.45; color: var(--print-muted); text-wrap: balance; }
+.ps-split { width: 100%; margin-top: 9mm; padding-top: 8mm; display: grid; grid-template-columns: 1fr auto; gap: 9mm; align-items: center; text-align: left; position: relative; }
+.ps-split::before { content: ""; position: absolute; top: 0; left: 8%; right: 8%; height: .3mm; background: linear-gradient(90deg, transparent, var(--print-accent), transparent); }
+.ps-left { display: grid; gap: 6mm; align-content: center; }
+.ps-ticket { position: relative; display: grid; gap: 1.4mm; padding: 4.5mm 7mm; border-radius: 2.5mm; border: .35mm solid var(--print-accent);
+  background: linear-gradient(135deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, 0) 60%), var(--print-surface); }
+.ps-ticket::before, .ps-ticket::after { content: ""; position: absolute; top: 50%; width: 5mm; height: 5mm; margin-top: -2.5mm; border-radius: 50%; background: var(--print-surface); border: .35mm solid var(--print-accent); }
+.ps-ticket::before { left: -2.85mm; clip-path: inset(0 0 0 50%); }
+.ps-ticket::after { right: -2.85mm; clip-path: inset(0 50% 0 0); }
+.ps-ticket-label { font-size: 2.7mm; font-weight: 700; letter-spacing: .26em; text-transform: uppercase; color: var(--print-accent); }
+.ps-ticket-text { font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: 5.6mm; line-height: 1.2; color: var(--print-ink); text-wrap: balance; }
+.ps-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 2.6mm; font-size: 3.9mm; line-height: 1.3; color: var(--print-ink); }
+.ps-points li { display: flex; align-items: center; gap: 3mm; }
+.ps-points li::before { content: ""; flex: none; width: 1.8mm; height: 1.8mm; transform: rotate(45deg); background: var(--print-accent); }
+.ps-code { position: relative; display: grid; justify-items: center; gap: 2.6mm; padding: 5mm 5mm 4mm; border-radius: 4mm; background: #ffffff; box-shadow: 0 3mm 9mm rgba(0, 0, 0, .28); }
+.ps-code .print-qr { width: 58mm; height: 58mm; }
+.ps-call { font-family: var(--print-text); font-size: 3mm; font-weight: 800; letter-spacing: .24em; text-transform: uppercase; color: #15130f; line-height: 1; }
+.ps-corner { position: absolute; width: 6mm; height: 6mm; border: 0 solid var(--print-accent); }
+.ps-corner.tl { top: -2.5mm; left: -2.5mm; border-top-width: .6mm; border-left-width: .6mm; border-top-left-radius: 2mm; }
+.ps-corner.tr { top: -2.5mm; right: -2.5mm; border-top-width: .6mm; border-right-width: .6mm; border-top-right-radius: 2mm; }
+.ps-corner.bl { bottom: -2.5mm; left: -2.5mm; border-bottom-width: .6mm; border-left-width: .6mm; border-bottom-left-radius: 2mm; }
+.ps-corner.br { bottom: -2.5mm; right: -2.5mm; border-bottom-width: .6mm; border-right-width: .6mm; border-bottom-right-radius: 2mm; }
+.ps-foot { position: relative; z-index: 1; flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 4mm; margin: 0 16mm; padding: 4mm 0 11mm; border-top: .25mm solid var(--print-line); font-size: 2.7mm; letter-spacing: .04em; color: var(--print-muted); }
+.ps-foot > :last-child { text-align: right; }
+.ps-no { font-weight: 700; letter-spacing: .18em; color: var(--print-accent); }
 .stays-heading { margin: 20px 0 2px; font-size: 15px; }
+.print-numbered > .segmented { justify-self: start; }
+.place-poster { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.place-row { display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; gap: 10px; align-items: end; }
+@media (max-width: 520px) { .place-row { grid-template-columns: 90px minmax(0, 1fr); } .place-row .button { grid-column: 1 / -1; justify-self: start; } }
 
 .print-look { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 4px 0 14px; }
 .print-numbered { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); display: grid; gap: 10px; }
 .print-numbered h3 { margin: 0; }
 @media print {
   @page { size: A4 portrait; margin: 10mm; }
+  @page stay-poster { size: A4 portrait; margin: 0; }
   html, body { background: #ffffff !important; margin: 0 !important; }
   #root { display: none !important; }
   .print-root { position: static; left: auto; background: transparent; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
