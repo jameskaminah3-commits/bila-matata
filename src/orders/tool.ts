@@ -15,6 +15,7 @@
 // collects money and never adds up totals herself.
 
 import { sessionSpot } from "../frontdoor/spot.ts";
+import { sessionStay } from "../frontdoor/stay.ts";
 import { createHash } from "node:crypto";
 import { Type, type FunctionDeclaration } from "@google/genai";
 import { formatMoney } from "../booking/money.ts";
@@ -128,6 +129,8 @@ async function runPlaceOrder(args: any, context: ExtraContext) {
     payOnDelivery: args?.pay_on_delivery === true,
     idempotencyKey: key,
     spot: onSite ? spot : null,
+    // A guest who scanned a stay's poster: the order is counted for that stay.
+    stay: onSite ? null : await sessionStay(context.business.id, context.sessionId).catch(() => null),
   });
   if (!placed.ok) return placed;
   const { order } = placed;

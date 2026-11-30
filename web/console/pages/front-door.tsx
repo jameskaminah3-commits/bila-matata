@@ -3,7 +3,9 @@
 // Settings → QR code & link: the business's own page on this service, for a
 // business with no website (and a handy link for one that has): its address,
 // the QR code that opens it, three things to print (a poster, table cards,
-// stickers), and how many people came through it and started a chat.
+// stickers), posters for stays nearby (each with its own code, so the business
+// sees which stays bring guests and orders), and how many people came through
+// it and started a chat.
 //
 // What is printed is drawn here and shown only to the printer: the page's
 // own print styles hide the dashboard and show the sheet.
@@ -16,6 +18,10 @@ import { Button, ErrorLine, Field, Message, Toggle, useAction, useLoad } from ".
 
 /** The most numbered cards or stickers in one print run (Table 1 to 200); a bigger venue prints a second run from the next number. */
 const MAX_NUMBERED = 200;
+/** The most stays' posters in one print run: one page each. */
+const MAX_STAYS = 50;
+/** A table's or a stay's name in a code: short and plain (the service checks it the same way). */
+const PLAIN_LABEL = /^[\p{L}\p{N}][\p{L}\p{N} #.\-\/']{0,29}$/u;
 
 type Destination = "page" | "website" | "whatsapp";
 export type Door = {
@@ -45,11 +51,18 @@ export type Door = {
   color: string;
   on_color: string;
   logo_url: string | null;
+  cover_url?: string | null;
+  /** What guests who scan a stay's poster are offered, in the business's words. */
+  stay_perk?: string | null;
+  /** Whether the business has delivery areas set, so a stay's guest can order to their door. */
+  delivers?: boolean;
+  /** Each stay's scans, chats and orders over the last 30 days, best first. */
+  stays?: Array<{ stay: string; scans: number; chats: number; orders: number }>;
   browse: string | null;
   stats: { days: number; qr: { visits: number; chats: number }; link: { visits: number; chats: number }; card: { visits: number; chats: number } };
 };
 export type CardDetails = { design: "signature" | "minimal" | "bold"; personName: string | null; personTitle: string | null; phone: string | null; email: string | null; website: string | null; address: string | null };
-type Sheet = "poster" | "cards" | "stickers";
+type Sheet = "poster" | "cards" | "stickers" | "stays";
 /** The printed look: ivory for a daytime café, a dark lounge card for a dark menu. */
 type Look = "ivory" | "lounge";
 
@@ -87,6 +100,11 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
   const [numbered, setNumbered] = useState<Array<{ spot: string; svg: string }> | null>(null);
   const [look, setLook] = useState<Look | null>(null);
   const numberedAction = useAction();
+  // Posters for stays nearby: one page each, each with its own code (?stay=Nyali+Sunset).
+  const [stayNames, setStayNames] = useState("");
+  const [perk, setPerk] = useState<string | null>(null);
+  const [stayPosters, setStayPosters] = useState<Array<{ stay: string; svg: string }> | null>(null);
+  const stayAction = useAction();
   const [classic, setClassic] = useState(false);
   const action = useAction();
   const route = useAction();
@@ -98,6 +116,7 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
     const done = () => {
       setSheet(null);
       setNumbered(null);
+      setStayPosters(null);
     };
     window.addEventListener("afterprint", done, { once: true });
     let cancelled = false;
@@ -126,6 +145,7 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
   const scans = door.stats.qr.visits;
   const visits = door.stats.link.visits;
   const chats = door.stats.qr.chats + door.stats.link.chats + door.stats.card.chats;
+  const offer = perk ?? door.stay_perk ?? "";
 
   return (
     <div className="stack">
@@ -262,6 +282,68 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
       </section>
 
       <section className="card">
+        <h2>Posters for stays near you</h2>
+        <p className="muted">
+          For Airbnbs, guest houses and apartments near you. Each stay's poster has its own code, so you see which stays bring you guests and orders.
+          Guests who scan are offered {door.delivers ? "delivery to where they're staying" : "your menu"}, or to come over: never a table.
+        </p>
+        {door.delivers ? <p className="muted small">Put posters only in stays inside your delivery areas, by the fridge or the door, or in the welcome pack beside the Wi-Fi details.</p> : (
+          <p className="message">You haven't set delivery areas yet. Guests can still see your menu and come over; add delivery areas under Orders so they can order to their door.</p>
+        )}
+        <form className="print-numbered" onSubmit={(event) => {
+          event.preventDefault();
+          const names = [...new Set(stayNames.split(/\n/).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean))];
+          const wanted = offer.replace(/\s+/g, " ").trim();
+          void stayAction.run(async () => {
+            if (!names.length) throw new Error("Write the name of at least one stay, one per line.");
+            if (names.length > MAX_STAYS) throw new Error(`Print up to ${MAX_STAYS} stays at a time.`);
+            const odd = names.find((name) => !PLAIN_LABEL.test(name));
+            if (odd) throw new Error(`"${odd}": use up to 30 letters, numbers and spaces (no & or emoji).`);
+            if (wanted && (wanted.length < 2 || wanted.length > 100)) throw new Error("Keep the guest offer to 100 characters.");
+            // The offer is printed and told to the assistant: saved first, so what guests read is what she confirms.
+            if (canEdit && wanted !== (door.stay_perk ?? "")) {
+              await api("PATCH", businessPath(props.businessId, "/settings"), { stayPerk: wanted || null });
+              setDoor({ ...door, stay_perk: wanted || null });
+            }
+            const posters: Array<{ stay: string; svg: string }> = [];
+            for (let first = 0; first < names.length; first += 10) {
+              posters.push(...await Promise.all(names.slice(first, first + 10).map(async (stay) => {
+                const response = await fetch(`/c/${encodeURIComponent(props.businessId)}/qr.svg?stay=${encodeURIComponent(stay).replace(/%20/g, "+")}`);
+                if (!response.ok) throw new Error("Couldn't make the codes. Please try again.");
+                return { stay, svg: await response.text() };
+              })));
+            }
+            setNumbered(null);
+            setStayPosters(posters);
+            setSheet("stays");
+          });
+        }}>
+          <div className="form-grid">
+            <Field label="Stays, one per line" hint={`Up to ${MAX_STAYS}. Each gets its own page and code; ask your print shop for as many copies of each as you need.`} wide>
+              <textarea rows={4} value={stayNames} onChange={(event) => setStayNames(event.target.value)} placeholder={"Nyali Sunset Apartments\nBahari Guest House"} />
+            </Field>
+            <Field label="Guest offer (optional)" hint={`Printed on the poster and told to ${door.assistant}, so she confirms it. For example: A free welcome shot with your first order.`} wide>
+              <input value={offer} maxLength={100} disabled={!canEdit} onChange={(event) => setPerk(event.target.value)} placeholder="A free welcome shot with your first order" />
+            </Field>
+          </div>
+          <Message message={stayAction.message} />
+          <div className="actions start">
+            <button type="submit" className="button primary small" disabled={stayAction.busy}>Print stay posters</button>
+          </div>
+        </form>
+        <h3 className="stays-heading">Which stays bring you guests</h3>
+        <p className="muted small">The last {door.stats.days} days. Orders count those not cancelled.</p>
+        {door.stays?.length ? (
+          <div className="table-wrap">
+            <table className="table">
+              <thead><tr><th scope="col">Stay</th><th scope="col" className="number">Scans</th><th scope="col" className="number">Chats</th><th scope="col" className="number">Orders</th></tr></thead>
+              <tbody>{door.stays.map((row) => <tr key={row.stay}><td>{row.stay}</td><td className="number">{row.scans}</td><td className="number">{row.chats}</td><td className="number">{row.orders}</td></tr>)}</tbody>
+            </table>
+          </div>
+        ) : <p className="muted small">Nothing yet: each stay shows here after its poster's first scan.</p>}
+      </section>
+
+      <section className="card">
         <h2>Who came through it</h2>
         <p className="muted">The last {door.stats.days} days. Counts only: nothing about who.</p>
         <div className="kpis">
@@ -272,7 +354,7 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
         </div>
       </section>
 
-      {sheet ? createPortal(<PrintSheet door={door} sheet={sheet} look={printLook} numbered={numbered} />, document.body) : null}
+      {sheet ? createPortal(<PrintSheet door={door} sheet={sheet} look={printLook} numbered={numbered} stays={stayPosters} />, document.body) : null}
     </div>
   );
 }
@@ -319,12 +401,13 @@ export function captionFor(browse: string | null, kind: string | undefined, chat
  * everything fits.
  */
 function fitPoster(): void {
-  const poster = document.querySelector<HTMLElement>(".print-root .print-poster");
-  const qr = poster?.querySelector<HTMLElement>(".print-qr");
-  if (!poster || !qr) return;
-  for (let size = 100; poster.scrollHeight > poster.clientHeight + 1 && size > 64; ) {
-    size -= 4;
-    qr.style.width = qr.style.height = `${size}mm`;
+  for (const poster of Array.from(document.querySelectorAll<HTMLElement>(".print-root .print-poster"))) {
+    const qr = poster.querySelector<HTMLElement>(".print-qr");
+    if (!qr) continue;
+    for (let size = 100; poster.scrollHeight > poster.clientHeight + 1 && size > 64; ) {
+      size -= 4;
+      qr.style.width = qr.style.height = `${size}mm`;
+    }
   }
 }
 
@@ -380,7 +463,7 @@ function PrintPay(props: { pay: Door["pay"] }) {
 /** Small marks outside a sticker's corners, for the cutter. */
 const TrimMarks = () => <>{["tl", "tr", "bl", "br"].map((corner) => <i key={corner} className={`print-trim ${corner}`} aria-hidden="true" />)}</>;
 
-function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Array<{ spot: string; svg: string }> | null }) {
+function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Array<{ spot: string; svg: string }> | null; stays?: Array<{ stay: string; svg: string }> | null }) {
   const { door, sheet, look } = props;
   const chat = door.print?.chat !== false;
   const logo = <span className={`print-logo${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" /> : lettersOf(door.name)}</span>;
@@ -450,6 +533,25 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
           <div className="print-foot"><p className="print-address">{address}</p><p className="print-powered">{POWERED}</p></div>
         </div>
       ) : null}
+      {sheet === "stays" ? (props.stays ?? []).map((entry) => (
+        <div className="print-poster print-stay" key={entry.stay}>
+          {door.cover_url ? <img className="print-stay-cover" src={door.cover_url} alt="" /> : null}
+          <div className="print-stay-brand">
+            {logo}
+            <div className="print-card-names"><p className="print-name">{door.name}</p>{door.tagline ? <p className="print-tagline">{door.tagline}</p> : null}</div>
+          </div>
+          <p className="print-headline">{menu ? "Hungry tonight?" : "Staying nearby?"}</p>
+          <p className="print-sub">
+            {door.delivers
+              ? `${door.name} delivers to your door here at ${entry.stay}. Or come over and join us.`
+              : menu ? `See our menu and what's on tonight${chat ? `, or ask ${door.assistant} anything` : ""}. Then come over and join us.` : `See what we offer${chat ? `, or ask ${door.assistant} anything` : ""}. Then come over and join us.`}
+          </p>
+          {door.stay_perk ? <p className="print-perk"><span className="print-perk-label">Guest offer</span><span>{door.stay_perk}</span></p> : null}
+          <div className="print-frame"><img className="print-qr" src={svgUri(entry.svg)} alt="" /><span className="print-caption">{door.delivers && chat ? "Scan to order" : caption}</span></div>
+          <p className="print-steps">1. Open your phone's camera&nbsp;&nbsp;·&nbsp;&nbsp;2. Point it at the code&nbsp;&nbsp;·&nbsp;&nbsp;3. Tap the link</p>
+          <div className="print-foot"><p className="print-stay-code">For guests at {entry.stay}</p><p className="print-powered">{POWERED}</p></div>
+        </div>
+      )) : null}
       {sheet === "cards" ? (numbered ? chunk(numbered, 2) : [[undefined, undefined]]).map((pair, page) => (
         <div className="print-cards" key={page}>{pair.map((entry, index) => card(page * 2 + index, entry))}</div>
       )) : null}

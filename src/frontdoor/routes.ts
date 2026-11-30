@@ -8,7 +8,8 @@
 //   GET  /c/:business/brand.css       its colours (the page allows no inline style)
 //   GET  /c/:business/qr.svg          its QR code (?style=classic for plain black and white; ?for=card for the business card's)
 //   GET  /q/:business, /k/:business   what its printed codes carry (/k on business cards; a table card's
-//                                     /q/<business>?spot=Table+5 says where the customer is): the scan is
+//                                     /q/<business>?spot=Table+5 says where the customer is, and a stay's
+//                                     poster's /q/<business>?stay=Nyali+Sunset where they're staying, stay.ts): the scan is
 //                                     counted, then the customer goes wherever its Zaina works (its
 //                                     page here, its website with the chat open, or its WhatsApp)
 //   GET  /c-assets/door.css           the page's look
@@ -42,6 +43,7 @@ import { TITLE_FONTS, TITLE_FONT_KEYS, type TitleFont } from "./title-fonts.ts";
 import { cachedDoorCatalogue, catalogueKind, doorCatalogue } from "./catalogue.ts";
 import { capabilitiesOf } from "../capabilities/catalog.ts";
 import { cleanSpot } from "./spot.ts";
+import { cleanStay, recordStayVisit, stayStats } from "./stay.ts";
 import { whatsOnView } from "../whats-on/whats-on.ts";
 import { businessOrigin, canBeSubdomain, subdomainsOn } from "./subdomains.ts";
 import { qrSvg } from "./qr.ts";
@@ -84,16 +86,19 @@ type Destination = { kind: QrDestination; url: string };
  * its WhatsApp only when the number is connected to Zaina. Otherwise its page
  * here, which always works.
  */
-export function scanDestination(input: { base: string; businessId: string; name: string; choice: QrDestination; websiteUrl: string | null; allowedOrigins: string[]; whatsapp: string | null; on: DoorSource; spot?: string | null }): Destination {
+export function scanDestination(input: { base: string; businessId: string; name: string; choice: QrDestination; websiteUrl: string | null; allowedOrigins: string[]; whatsapp: string | null; on: DoorSource; spot?: string | null; stay?: string | null }): Destination {
   // A table or room code's spot goes along: on the page and the website it reaches the chat, on WhatsApp it's in the first message.
   const spot = input.spot ? cleanSpot(input.spot) : null;
-  const page: Destination = { kind: "page", url: `${doorUrl(input.base, input.businessId)}?s=${input.on}${spot ? `&spot=${spotParam(spot)}` : ""}` };
+  // So does a stay's poster's name (never both: a table code says they're here).
+  const stay = !spot && input.stay ? cleanStay(input.stay) : null;
+  const page: Destination = { kind: "page", url: `${doorUrl(input.base, input.businessId)}?s=${input.on}${spot ? `&spot=${spotParam(spot)}` : ""}${stay ? `&stay=${spotParam(stay)}` : ""}` };
   if (input.choice === "website" && input.websiteUrl) {
-    const site = websiteWithChat(input.websiteUrl, input.allowedOrigins, spot);
+    const site = websiteWithChat(input.websiteUrl, input.allowedOrigins, spot, stay);
     if (site) return { kind: "website", url: site };
   }
   if (input.choice === "whatsapp" && input.whatsapp && /^https:\/\/wa\.me\/\d{8,15}$/.test(input.whatsapp)) {
-    return { kind: "whatsapp", url: `${input.whatsapp}?text=${encodeURIComponent(spot ? `Hi ${input.name}! I'm at ${spot}.` : `Hi ${input.name}!`)}` };
+    const hello = spot ? `Hi ${input.name}! I'm at ${spot}.` : stay ? `Hi ${input.name}! I'm staying at ${stay}.` : `Hi ${input.name}!`;
+    return { kind: "whatsapp", url: `${input.whatsapp}?text=${encodeURIComponent(hello)}` };
   }
   return page;
 }
@@ -102,12 +107,13 @@ export function scanDestination(input: { base: string; businessId: string; name:
 export const spotParam = (spot: string) => encodeURIComponent(spot).replace(/%20/g, "+");
 
 /** The business's website, opening the chat (#zaina), when the chat may run there; otherwise null. */
-export function websiteWithChat(websiteUrl: string, allowedOrigins: string[], spot: string | null = null): string | null {
+export function websiteWithChat(websiteUrl: string, allowedOrigins: string[], spot: string | null = null, stay: string | null = null): string | null {
   try {
     const url = new URL(websiteUrl);
     if (url.protocol !== "https:" || !isOriginAllowed(url.origin, allowedOrigins)) return null;
     // The widget on the website reads its own, namespaced parameter (never the site's ?spot).
     if (spot) url.searchParams.set("zaina_spot", spot);
+    else if (stay) url.searchParams.set("zaina_stay", stay);
     url.hash = "zaina";
     return url.toString();
   } catch {
@@ -173,9 +179,10 @@ export function registerFrontDoorRoutes(app: Express, config: PlatformConfig): v
       const business = await live(String(req.params.business));
       if (!business) return res.status(404).type("text/plain").send("Not found");
       const settings = await getBusinessSettings(business.id);
-      // A table or room card's code: /q/<business>?spot=Table+5.
+      // A table or room card's code: /q/<business>?spot=Table+5; a stay's poster's: /q/<business>?stay=Nyali+Sunset.
       const spot = req.query.for === "card" ? null : cleanSpot(req.query.spot);
-      const target = `${doorQrTarget(baseOf(req), business.id, req.query.for === "card" ? "card" : "qr")}${spot ? `?spot=${spotParam(spot)}` : ""}`;
+      const stay = req.query.for === "card" || spot ? null : cleanStay(req.query.stay);
+      const target = `${doorQrTarget(baseOf(req), business.id, req.query.for === "card" ? "card" : "qr")}${spot ? `?spot=${spotParam(spot)}` : stay ? `?stay=${spotParam(stay)}` : ""}`;
       const svg = req.query.style === "classic"
         ? qrSvg(target)
         : await premiumQr(target, { id: business.id, name: settings?.displayName ?? business.name }, settings?.widgetColor);
@@ -209,9 +216,14 @@ export function registerFrontDoorRoutes(app: Express, config: PlatformConfig): v
         whatsapp: number?.status === "active" ? whatsappLink(number.displayPhoneNumber) : null,
         on,
         spot: cleanSpot(req.query.spot),
+        stay: on === "qr" ? cleanStay(req.query.stay) : null,
       });
       // The page counts its own visits; a scan that goes elsewhere is counted here.
-      if (destination.kind !== "page" && looksLikePerson(req.header("user-agent"))) void recordDoorVisit(business.id, on);
+      const person = looksLikePerson(req.header("user-agent"));
+      if (destination.kind !== "page" && person) void recordDoorVisit(business.id, on);
+      // A stay's poster's scans are counted for that stay, wherever they go.
+      const stay = on === "qr" && !cleanSpot(req.query.spot) ? cleanStay(req.query.stay) : null;
+      if (stay && person) void recordStayVisit(business.id, stay);
       if (destination.kind === "page" && settings.frontDoor === false) return res.status(404).type("html").send(renderDoorClosed());
       res.redirect(302, destination.url);
     } catch (error) {
@@ -270,6 +282,7 @@ export function registerFrontDoorRoutes(app: Express, config: PlatformConfig): v
         brandVersion: (settings.widgetColor ?? "0f766e").replace("#", ""),
         catalogue,
         spot: cleanSpot(req.query.spot),
+        stay: cleanSpot(req.query.spot) ? null : cleanStay(req.query.stay),
         chat,
         pay: settings.venuePayment ?? null,
         canonicalUrl,
@@ -320,7 +333,7 @@ export function registerFrontDoorRoutes(app: Express, config: PlatformConfig): v
     try {
       const business = staffOf(req).business!;
       const baseUrl = baseOf(req);
-      const [settings, stats, brand, number] = await Promise.all([getBusinessSettings(business.id), doorStats(business.id, 30), brandView(business.id, baseUrl), getNumber(business.id)]);
+      const [settings, stats, stays, brand, number] = await Promise.all([getBusinessSettings(business.id), doorStats(business.id, 30), stayStats(business.id, 30), brandView(business.id, baseUrl), getNumber(business.id)]);
       const name = settings?.displayName ?? business.name;
       const whatsapp = number?.status === "active" ? whatsappLink(number.displayPhoneNumber) : null;
       const target = doorQrTarget(baseUrl, business.id);
@@ -367,6 +380,11 @@ export function registerFrontDoorRoutes(app: Express, config: PlatformConfig): v
         color: settings?.widgetColor ?? "#0f766e",
         on_color: readableOn(settings?.widgetColor ?? "#0f766e"),
         logo_url: brand.logo_url,
+        cover_url: brand.cover_url,
+        // Stays' posters: the guest offer they print, whether the business delivers, and each stay's scans, chats and orders.
+        stay_perk: settings?.stayPerk ?? null,
+        delivers: Boolean(settings?.orderSettings?.delivery && settings.orderSettings.zones?.length),
+        stays,
         // The page's catalogue tab ("Browse Menu"), if it has one: the printed cards say the same.
         browse: (await doorCatalogue(business, settings ?? null).catch(() => null))?.tab ?? null,
         stats,

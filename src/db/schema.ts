@@ -124,6 +124,8 @@ export const chatSessions = pgTable("chat_sessions", {
   customerId: uuid("customer_id"),
   /** Where the customer is ("Table 5", "Room 12"), from the code they scanned. */
   spot: text("spot"),
+  /** The place they're staying ("Nyali Sunset"), from the poster code they scanned there (src/frontdoor/stay.ts). */
+  stay: text("stay"),
   customerLastMessageAt: at("customer_last_message_at"),
   deliveredEventId: bigint("delivered_event_id", { mode: "number" }).notNull().default(0),
   deliveryLockUntil: at("delivery_lock_until"),
@@ -283,6 +285,8 @@ export const businessSettings = pgTable("business_settings", {
   titleFont: text("title_font").$type<"classic" | "roman" | "elegant" | "modern">().notNull().default("classic"),
   /** How guests pay at the business's place (migration 0046): shown on its page and table cards. Only the owner sets it. */
   venuePayment: jsonb("venue_payment").$type<VenuePayment>(),
+  /** What guests who scan a stay's poster are offered (the business's own words, up to 100 characters). */
+  stayPerk: text("stay_perk"),
   /** Whose picture the chat shows: Zaina's face, or the business's logo. */
   chatAvatar: text("chat_avatar").$type<"zaina" | "logo">().notNull().default("zaina"),
   /** Whether the business's own page on this service (/c/<business>, behind its QR code) is open. */
@@ -771,6 +775,8 @@ export const orders = pgTable("orders", {
   customerId: uuid("customer_id"),
   /** Where the customer is ("Table 5", "Room 12"), from the code they scanned. */
   spot: text("spot"),
+  /** The stay whose poster the customer scanned ("Nyali Sunset"): delivered there, counted for that stay. */
+  stay: text("stay"),
   createdAt: createdAt(),
   updatedAt: at("updated_at").notNull().defaultNow(),
   confirmedAt: at("confirmed_at"),

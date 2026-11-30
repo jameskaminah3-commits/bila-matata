@@ -90,6 +90,7 @@ import { registerPlaceKnowledge } from "./whats-on/knowledge.ts";
 import { registerOutreachRoutes } from "./outreach/routes.ts";
 import { registerOutreachExtras } from "./outreach/tool.ts";
 import { registerSpotExtras } from "./frontdoor/spot.ts";
+import { registerStayExtras } from "./frontdoor/stay.ts";
 import { runOutreach } from "./outreach/jobs.ts";
 import { sendMonthlyReports } from "./reports/performance.ts";
 import { syncFeeds } from "./prices/feed.ts";
@@ -311,6 +312,7 @@ function registerExtrasOnce(): void {
   registerCustomerExtras();
   registerOutreachExtras();
   registerSpotExtras();
+  registerStayExtras();
   registerPolicyExtras();
   registerIntegrationExtras();
 }

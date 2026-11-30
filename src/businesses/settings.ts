@@ -22,7 +22,7 @@ export async function getBusinessSettings(businessId: string): Promise<BusinessS
 
 export type SettingsPatch = Partial<Pick<BusinessSettings,
   | "displayName" | "assistantName" | "about" | "contactPhone" | "contactPhoneDisplay" | "websiteUrl" | "supportEmail"
-  | "allowedLinkHosts" | "allowedLinkHostSuffixes" | "defaultCurrency" | "widgetColor" | "widgetPosition" | "widgetGreeting" | "widgetWhatsapp" | "personaRole" | "brandTagline" | "menuStyle" | "logoHasName" | "titleFont" | "venuePayment" | "chatAvatar" | "frontDoor" | "qrDestination" | "cardDetails" | "industry" | "interview" | "websiteSync" | "capabilities" | "widgetSeen" | "catalogueFeed" | "orderSettings" | "customerRecognition" | "outreach">>;
+  | "allowedLinkHosts" | "allowedLinkHostSuffixes" | "defaultCurrency" | "widgetColor" | "widgetPosition" | "widgetGreeting" | "widgetWhatsapp" | "personaRole" | "brandTagline" | "menuStyle" | "logoHasName" | "titleFont" | "venuePayment" | "stayPerk" | "chatAvatar" | "frontDoor" | "qrDestination" | "cardDetails" | "industry" | "interview" | "websiteSync" | "capabilities" | "widgetSeen" | "catalogueFeed" | "orderSettings" | "customerRecognition" | "outreach">>;
 
 const TEXT_FIELDS = ["displayName", "assistantName", "about", "contactPhone", "contactPhoneDisplay", "websiteUrl", "supportEmail"] as const;
 const HOST_PATTERN = /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/;
@@ -94,6 +94,12 @@ export function validateSettingsPatch(input: Record<string, unknown>): { ok: tru
     if (tagline === null || tagline === "") patch.brandTagline = null;
     else if (typeof tagline !== "string" || tagline.trim().length < 2 || tagline.trim().length > 120) return { ok: false, error: "brandTagline is 2 to 120 characters" };
     else patch.brandTagline = tagline.trim().replace(/\s+/g, " ");
+  }
+  if ("stayPerk" in input) {
+    const perk = input.stayPerk;
+    if (perk === null || perk === "") patch.stayPerk = null;
+    else if (typeof perk !== "string" || /[\u0000-\u001f<>]/.test(perk) || perk.trim().length < 2 || perk.trim().length > 100) return { ok: false, error: "stayPerk is 2 to 100 characters of plain text" };
+    else patch.stayPerk = perk.trim().replace(/\s+/g, " ");
   }
   if ("titleFont" in input) {
     if (!["classic", "roman", "elegant", "modern"].includes(input.titleFont as string)) return { ok: false, error: "titleFont is classic, roman, elegant or modern" };

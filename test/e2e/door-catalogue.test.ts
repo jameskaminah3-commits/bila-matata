@@ -181,6 +181,56 @@ test("Zaina knows the customer is at Table 5: the order is brought there, with n
   assert.deepEqual(lead, { kind: "request", spot: "Table 5" });
 });
 
+test("a stay's poster has its own code: counted for that stay, and its guest gets delivery there, never a table", async () => {
+  const plain = await (await fetch(`${BASE}/c/kibanda/qr.svg`)).text();
+  const poster = await fetch(`${BASE}/c/kibanda/qr.svg?stay=Nyali+Sunset`);
+  assert.equal(poster.status, 200);
+  assert.notEqual(await poster.text(), plain, "each stay has its own code");
+  // The scan is counted for the stay (a link preview isn't), then goes on to the page with it.
+  const scan = await page("/q/kibanda?stay=Nyali+Sunset");
+  assert.equal(scan.headers.get("location"), `${BASE}/c/kibanda?s=qr&stay=Nyali+Sunset`);
+  await fetch(`${BASE}/q/kibanda?stay=Nyali+Sunset`, { headers: { "user-agent": "WhatsApp/2.23" }, redirect: "manual" });
+  // A table code says they've come over: it wins, and isn't counted for the stay.
+  assert.equal((await page("/q/kibanda?spot=Table+5&stay=Nyali+Sunset")).headers.get("location"), `${BASE}/c/kibanda?s=qr&spot=Table+5`);
+  const html = await (await page("/c/kibanda?s=qr&stay=Nyali+Sunset")).text();
+  assert.match(html, /data-stay="Nyali Sunset" async><\/script>/);
+  assert.doesNotMatch(html, /You're at|data-spot/, "a stay isn't a table");
+  assert.doesNotMatch(await (await page("/c/kibanda?stay=%3Cscript%3E")).text(), /data-stay/, "a stay that isn't a plain label is ignored");
+
+  // The business's guest offer: plain words only.
+  assert.equal((await staff("kibanda", "PATCH", "/settings", { stayPerk: "<b>free</b>" })).status, 400);
+  assert.equal((await staff("kibanda", "PATCH", "/settings", { stayPerk: "A free welcome shot with your first order" })).status, 200);
+
+  const opened = await fetch(`${BASE}/v1/sessions`, { method: "POST", headers: { "content-type": "application/json", origin: BASE }, body: JSON.stringify({ business: "kibanda", via: "qr", stay: "Nyali Sunset" }) });
+  assert.equal(opened.status, 201);
+  const { token, session_id: sessionId } = await opened.json() as { token: string; session_id: string };
+  const say = async (message: string) => {
+    const response = await fetch(`${BASE}/v1/chat`, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${token}`, origin: BASE }, body: JSON.stringify({ message, spot: null, stay: "Nyali Sunset" }) });
+    assert.equal(response.status, 200);
+    return ((await response.json()) as { reply: string }).reply;
+  };
+  assert.equal(await say(`TEST:has64 ${b64('scanned the poster at "Nyali Sunset"')}`), "yes");
+  assert.equal(await say(`TEST:has64 ${b64('"A free welcome shot with your first order"')}`), "yes");
+  assert.equal(await say(`TEST:has64 ${b64("they scanned the code at")}`), "no", "not told they're at a table");
+  await say("Two masala chips please. I'm Wanjiru, 0711 222 555");
+  const table = said(await say(`TEST:raw64 place_order ${b64({ items: [{ id: ids["Masala chips"], quantity: 1 }], name: "Wanjiru", phone: "0711 222 555", fulfilment: "on_site" })}`));
+  assert.equal(table.error, "no_spot", "a stay's guest can't order to a table");
+  const placed = said(await say(`TEST:raw64 place_order ${b64({ items: [{ id: ids["Masala chips"], quantity: 2 }], name: "Wanjiru", phone: "0711 222 555", fulfilment: "delivery", delivery_area: "Kilimani", address: "Nyali Sunset, unit 4", pay_on_delivery: true })}`));
+  assert.equal(placed.ok, true, JSON.stringify(placed));
+  assert.equal(placed.total, "KSh 900", "delivered, with the delivery fee");
+  const [order] = (await platform.db.query("select fulfilment, spot, stay, address from orders where business_id = 'kibanda' and session_id = $1", [sessionId])).rows;
+  assert.deepEqual(order, { fulfilment: "delivery", spot: null, stay: "Nyali Sunset", address: "Nyali Sunset, unit 4" });
+  const listed = await staff("kibanda", "GET", "/orders?filter=active");
+  assert.equal(listed.body.orders.find((entry: { stay?: string | null }) => entry.stay === "Nyali Sunset")?.stay, "Nyali Sunset", "the team sees it came from the stay");
+
+  // The business sees what the stay brought; another business sees nothing of it.
+  const door = await staff("kibanda", "GET", "/front-door");
+  assert.deepEqual(door.body.stays, [{ stay: "Nyali Sunset", scans: 1, chats: 1, orders: 1 }]);
+  assert.equal(door.body.stay_perk, "A free welcome shot with your first order");
+  assert.equal(door.body.delivers, true);
+  assert.deepEqual((await staff("palm", "GET", "/front-door")).body.stays, []);
+});
+
 test("without a spot, delivery rules apply as before; and the page without one clears it", async () => {
   const { say, sessionId } = await chat("Room 3");
   // The page sends spot: null when its link has none: the earlier table no longer applies.

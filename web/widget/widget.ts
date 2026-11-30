@@ -12,7 +12,8 @@
 // A link to any page with the chat that ends in #zaina opens the chat. The page can also call
 // window.Zaina.open(), .close(), .setCurrency("USD" | "KES") and .ask("I'd like to order Masala chips")
 // (opens the chat and sends it, as the customer). Where the customer is (a table or room code's spot,
-// "Table 5") comes from data-spot, or on a website from ?zaina_spot=…, and goes with every message.
+// "Table 5") comes from data-spot, or on a website from ?zaina_spot=…, and goes with every message;
+// so does the stay whose poster they scanned (data-stay or ?zaina_stay=…, src/frontdoor/stay.ts).
 //
 // When the business has WhatsApp connected (and offers it), the chat also
 // has a "Chat on WhatsApp" link to its number.
@@ -69,7 +70,15 @@ const POLL_OPEN_MS = 30_000;
     }
   })();
   const spot = (script.dataset.spot ?? spotParam ?? "").trim().slice(0, 40) || null;
-  const spotBody = (): { spot?: string | null } => (pageMode ? { spot } : spot ? { spot } : {});
+  // The stay whose poster they scanned ("Nyali Sunset"): Zaina offers delivery there. Sent only when known.
+  const stay = spot ? null : ((script.dataset.stay ?? (() => {
+    try {
+      return new URLSearchParams(location.search).get("zaina_stay");
+    } catch {
+      return null;
+    }
+  })()) ?? "").trim().slice(0, 40) || null;
+  const spotBody = (): { spot?: string | null; stay?: string } => ({ ...(pageMode ? { spot } : spot ? { spot } : {}), ...(stay ? { stay } : {}) });
 
   let config: Config;
   let currency: "USD" | "KES" | null = script.dataset.currency === "KES" || script.dataset.currency === "USD" ? script.dataset.currency : null;

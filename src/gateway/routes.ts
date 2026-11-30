@@ -14,6 +14,7 @@
 
 import { businessOrigin, canBeSubdomain } from "../frontdoor/subdomains.ts";
 import { cleanSpot, setSessionSpot } from "../frontdoor/spot.ts";
+import { cleanStay, setSessionStay } from "../frontdoor/stay.ts";
 import { attachVerifiedCustomer } from "../integrations/identity.ts";
 import { personaRole } from "../engine/persona.ts";
 import { brandAssetUrl, brandAssetsOf } from "../brand/assets.ts";
@@ -136,6 +137,9 @@ export function registerGatewayRoutes(app: Express, config: PlatformConfig, engi
       // Where the customer is, from the table or room code they scanned (src/frontdoor/spot.ts).
       const spot = cleanSpot(req.body?.spot);
       if (spot) await setSessionSpot(business.id, session.id, spot);
+      // The stay whose poster they scanned (src/frontdoor/stay.ts): delivery there, counted for that stay.
+      const stay = spot ? null : cleanStay(req.body?.stay);
+      if (stay) await setSessionStay(business.id, session.id, stay);
       // A customer signed in on the business's own site, vouched for by its system (docs/INTEGRATION.md).
       const verified = req.body?.customer_token ? await attachVerifiedCustomer(business.id, session.id, req.body.customer_token).catch(() => false) : false;
       // A chat opened from the business's own page on this service: counted, by how the visitor arrived (its QR code, or the link).
@@ -171,6 +175,9 @@ export function registerGatewayRoutes(app: Express, config: PlatformConfig, engi
 
       // Where the customer is now: a table or room code's spot, or none (null) when the page they're on has none.
       if (req.body && "spot" in req.body) await setSessionSpot(auth.business.id, auth.sessionId, cleanSpot(req.body.spot));
+      // A stay's poster says where they're staying; a page without one leaves it as it was (they may still be there).
+      const stay = req.body && "stay" in req.body ? cleanStay(req.body.stay) : null;
+      if (stay) await setSessionStay(auth.business.id, auth.sessionId, stay);
       // The site's currency switch applies to the prices Zaina quotes next.
       const currency = currencyOf(req.header("x-zaina-currency"));
       if (currency) await runForBusiness(auth.business.id, () => setDisplayCurrency(auth.sessionId, currency));

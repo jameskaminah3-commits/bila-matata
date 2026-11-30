@@ -105,6 +105,7 @@ export function publicOrder(order: Order & { codeToCheck?: boolean }) {
     priced_by_team: order.pricedByTeam,
     fulfilment: order.fulfilment,
     spot: order.spot ?? null,
+    stay: order.stay ?? null,
     zone: order.zone,
     address: order.address,
     wanted: order.wanted,

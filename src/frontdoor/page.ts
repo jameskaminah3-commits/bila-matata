@@ -46,6 +46,8 @@ export type DoorView = {
   whatsOn?: { today: string[]; soon: Array<{ label: string; text: string }> } | null;
   /** Where the customer is, from the code they scanned ("Table 5"). */
   spot?: string | null;
+  /** The stay whose poster they scanned ("Nyali Sunset"): told to the chat, so Zaina offers delivery there (stay.ts). */
+  stay?: string | null;
   /** False on the Menu plan: the menu and What's on alone, with no chat and no "Ask Zaina" anywhere. */
   chat?: boolean;
   /** How guests pay at the place, as the owner set it: an M-Pesa till, or a Paybill and account. */
@@ -429,7 +431,7 @@ ${headMeta(view, meta)}
   ${TOAST}
 </div>
 <script src="/c-assets/door.js?v=${DOOR_ASSETS_VERSION}" defer></script>
-<script src="${widget}" data-business="${esc(view.businessId)}" data-mode="page" data-mount="#zaina-chat" data-via="${view.via}"${view.spot ? ` data-spot="${esc(view.spot)}"` : ""} async></script>
+<script src="${widget}" data-business="${esc(view.businessId)}" data-mode="page" data-mount="#zaina-chat" data-via="${view.via}"${view.spot ? ` data-spot="${esc(view.spot)}"` : ""}${view.stay && !view.spot ? ` data-stay="${esc(view.stay)}"` : ""} async></script>
 </body>
 </html>`;
 }
