@@ -14,6 +14,9 @@ import { api, businessPath } from "../api.ts";
 import { atLeast, type Role } from "../types.ts";
 import { Button, ErrorLine, Field, Message, Toggle, useAction, useLoad } from "../ui.tsx";
 
+/** The most numbered cards or stickers in one print run (Table 1 to 200); a bigger venue prints a second run from the next number. */
+const MAX_NUMBERED = 200;
+
 type Destination = "page" | "website" | "whatsapp";
 export type Door = {
   url: string;
@@ -80,7 +83,7 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
   const [copied, setCopied] = useState(false);
   const [sheet, setSheet] = useState<Sheet | null>(null);
   // Numbered table cards: each with its own code, which tells Zaina where the customer is ("Table 5").
-  const [numbering, setNumbering] = useState({ label: "Table", count: 10 });
+  const [numbering, setNumbering] = useState({ label: "Table", start: 1, count: 10 });
   const [numbered, setNumbered] = useState<Array<{ spot: string; svg: string }> | null>(null);
   const [look, setLook] = useState<Look | null>(null);
   const numberedAction = useAction();
@@ -223,15 +226,22 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
           const target: Sheet = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "stickers" ? "stickers" : "cards";
           const label = numbering.label.replace(/\s+/g, " ").trim();
           const count = Math.round(numbering.count);
+          const start = Math.round(numbering.start);
           void numberedAction.run(async () => {
             if (!/^[\p{L}\p{N}][\p{L}\p{N} #.\-\/']{0,24}$/u.test(label)) throw new Error("Use a short word for the label, like Table, Room or Chair.");
-            if (!(count >= 1 && count <= 60)) throw new Error("Print 1 to 60 cards at a time.");
-            const cards = await Promise.all(Array.from({ length: count }, async (_, index) => {
-              const spot = `${label} ${index + 1}`;
-              const response = await fetch(`/c/${encodeURIComponent(props.businessId)}/qr.svg?spot=${encodeURIComponent(spot).replace(/%20/g, "+")}`);
-              if (!response.ok) throw new Error("Couldn't make the codes. Please try again.");
-              return { spot, svg: await response.text() };
-            }));
+            if (!(start >= 1 && start <= 9999)) throw new Error("Start from a number between 1 and 9999.");
+            if (!(count >= 1 && count <= MAX_NUMBERED)) throw new Error(`Print 1 to ${MAX_NUMBERED} at a time. For more, print another run starting from the next number.`);
+            // The codes are made ten at a time, so a long run stays gentle on a slow phone and on the service.
+            const cards: Array<{ spot: string; svg: string }> = [];
+            for (let first = 0; first < count; first += 10) {
+              const batch = Array.from({ length: Math.min(10, count - first) }, async (_, offset) => {
+                const spot = `${label} ${start + first + offset}`;
+                const response = await fetch(`/c/${encodeURIComponent(props.businessId)}/qr.svg?spot=${encodeURIComponent(spot).replace(/%20/g, "+")}`);
+                if (!response.ok) throw new Error("Couldn't make the codes. Please try again.");
+                return { spot, svg: await response.text() };
+              });
+              cards.push(...await Promise.all(batch));
+            }
             setNumbered(cards);
             setSheet(target);
           });
@@ -240,7 +250,8 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
           <p className="muted small">Each card has its own code. When a customer scans {numbering.label || "Table"} 5's card, {door.assistant} knows they're at {numbering.label || "Table"} 5: an order is brought to them, with no address or delivery fee, and the team sees where.</p>
           <div className="form-grid">
             <Field label="Label"><input value={numbering.label} maxLength={25} onChange={(event) => setNumbering({ ...numbering, label: event.target.value })} placeholder="Table" /></Field>
-            <Field label="How many"><input type="number" min={1} max={60} value={numbering.count} onChange={(event) => setNumbering({ ...numbering, count: Number(event.target.value) })} /></Field>
+            <Field label="Start at"><input type="number" min={1} max={9999} value={numbering.start} onChange={(event) => setNumbering({ ...numbering, start: Number(event.target.value) })} /></Field>
+            <Field label="How many"><input type="number" min={1} max={MAX_NUMBERED} value={numbering.count} onChange={(event) => setNumbering({ ...numbering, count: Number(event.target.value) })} /></Field>
           </div>
           <Message message={numberedAction.message} />
           <div className="actions start">
