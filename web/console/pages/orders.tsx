@@ -19,7 +19,7 @@ type Order = {
   customer: { name: string; phone: string | null; email: string | null; notes: string | null };
   lines: Array<{ item_id: string; name: string; quantity: number; price: string; line_total: string | null }>;
   subtotal: string; delivery_fee: string; total: string; paid: string; paid_minor: number; due: string;
-  pay_on_delivery: boolean; priced_by_team: boolean; fulfilment: "delivery" | "collection"; spot: string | null; stay?: string | null; stay_place?: string | null; stay_label?: string | null; zone: string | null; address: string | null; wanted: string | null;
+  pay_on_delivery: boolean; priced_by_team: boolean; fulfilment: "delivery" | "collection"; spot: string | null; stay?: string | null; stay_place?: string | null; stay_label?: string | null; stay_source?: string | null; zone: string | null; address: string | null; wanted: string | null;
   hold_expires_at: string | null; conflict: string | null; cancel_reason: string | null; code_to_check: boolean; pay_link: string; session_id: string | null; customer_id: string | null; created_at: string;
 };
 type Payment = { id: string; method: string; status: string; amount: string; code: string | null };
@@ -113,7 +113,7 @@ function OrderCard(props: { order: Order; businessId: string; busy: boolean; act
     <article className="card lead">
       <div className="lead-head">
         <div>
-          <h2>{order.customer.name} <span className="chip">{order.reference}</span> <span className={`chip ${status.tone}`}>{status.text}</span>{order.spot ? <span className="chip warn">{order.spot}</span> : null}{order.stay ? <span className="chip" title="From the business's poster at this stay">Stay guest · {order.stay_label ?? order.stay_place ?? order.stay}</span> : null}</h2>
+          <h2>{order.customer.name} <span className="chip">{order.reference}</span> <span className={`chip ${status.tone}`}>{status.text}</span>{order.spot ? <span className="chip warn">{order.spot}</span> : null}{order.stay ? <span className="chip" title="How the guest found you: the poster they scanned (where it is, not who they are)">{order.stay_source ?? `Via poster ${order.stay_label ?? order.stay}`}</span> : null}</h2>
           <p className="muted small">{timeAgo(order.created_at)}{order.wanted ? ` · wanted ${order.wanted}` : ""}</p>
         </div>
       </div>
@@ -130,7 +130,7 @@ function OrderCard(props: { order: Order; businessId: string; busy: boolean; act
           </table>
         </div>
         <p className="small">
-          {order.spot ? <><strong>Bring it to:</strong> {order.spot}</> : order.fulfilment === "delivery" ? <><strong>Deliver to:</strong> {[order.address, order.zone].filter(Boolean).join(", ")}</> : <strong>They'll collect it</strong>}
+          {order.spot ? <><strong>Bring it to:</strong> {order.spot}</> : order.fulfilment === "delivery" ? <><strong>Deliver to:</strong> {[order.address, order.zone].filter(Boolean).join(", ")}<MapsLink address={order.address} /></> : <strong>They'll collect it</strong>}
           {order.paid_minor > 0 ? <> · <strong>Paid:</strong> {order.paid}</> : null}
         </p>
         {order.customer.notes ? <p className="muted small">{order.customer.notes}</p> : null}
@@ -246,4 +246,11 @@ function OrderSettings(props: { businessId: string }) {
       <div className="actions start"><Button kind="primary" type="submit" busy={action.busy}>Save</Button></div>
     </form>
   );
+}
+
+/** A shared location pin's coordinates ("(-4.04123, 39.71234)") open in Maps for the rider. */
+function MapsLink(props: { address: string | null }) {
+  const pin = props.address ? /(-?\d{1,2}\.\d{3,}),\s*(-?\d{1,3}\.\d{3,})/.exec(props.address) : null;
+  if (!pin) return null;
+  return <> · <a href={`https://www.google.com/maps?q=${pin[1]},${pin[2]}`} target="_blank" rel="noreferrer">Open in Maps</a></>;
 }

@@ -74,7 +74,7 @@ export function payingPrompt(pay: VenuePayment | null): string {
     pay.till ? `M-Pesa Buy Goods, till number ${pay.till}` : null,
     pay.paybill ? `M-Pesa Paybill ${pay.paybill}${pay.account ? `, account ${pay.account}` : ""}` : null,
   ].filter(Boolean).join("; or ");
-  return `\n<paying_at_the_place>\nGuests pay their bill at the place by ${ways}.${pay.name ? ` M-Pesa shows the name "${pay.name}".` : ""} Give this only when a guest asks how to pay at the place. For a booking or an order made in this chat, use its own payment link, never this.\n</paying_at_the_place>\n`;
+  return `\n<paying_at_the_place>\nGuests pay their bill at the place by ${ways}.${pay.name ? ` M-Pesa shows the name "${pay.name}".` : ""} Give this when a guest asks how to pay at the place, and with an order made here to be paid on delivery, on collection or at the table (place_order then gives it as pay_with). For a booking or an order paid in advance in this chat, use its own payment link, never this.\n</paying_at_the_place>\n`;
 }
 
 export function registerPlaceKnowledge(): void {

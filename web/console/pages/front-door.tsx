@@ -504,8 +504,8 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
             <Message message={placeAction.message} />
           </form>
         ) : null}
-        <h3 className="stays-heading">Which stays bring you guests</h3>
-        <p className="muted small">The last {door.stats.days} days. Orders count those not cancelled.</p>
+        <h3 className="stays-heading">Which posters bring you guests</h3>
+        <p className="muted small">The last {door.stats.days} days, by where each poster is (not who scanned it). Orders count those not cancelled; each order has the guest's own name, number and delivery location.</p>
         {door.stays?.length ? (
           <div className="table-wrap">
             <table className="table">

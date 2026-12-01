@@ -186,7 +186,7 @@ export async function createBusinessSettings(businessId: string, displayName: st
 }
 
 /** The reply rules the business's settings give: which links and numbers Zaina may pass on. */
-export function replyRulesFor(settings: BusinessSettings | null): { allowedHosts: string[]; allowedHostSuffixes: string[]; officialPhones: string[] } {
+export function replyRulesFor(settings: BusinessSettings | null): { allowedHosts: string[]; allowedHostSuffixes: string[]; officialPhones: string[]; officialNumbers: string[] } {
   const siteHost = (() => {
     try {
       return settings?.websiteUrl ? new URL(settings.websiteUrl).hostname.replace(/^www\./, "") : null;
@@ -198,6 +198,8 @@ export function replyRulesFor(settings: BusinessSettings | null): { allowedHosts
     allowedHosts: [...new Set([...(settings?.allowedLinkHosts ?? []), ...(siteHost ? [siteHost] : [])])],
     allowedHostSuffixes: settings?.allowedLinkHostSuffixes ?? [],
     officialPhones: settings?.contactPhone ? [settings.contactPhone] : [],
+    // Its own M-Pesa till or Paybill (and account), as it shows them on its menu and cards: given with orders paid on delivery.
+    officialNumbers: [settings?.venuePayment?.till, settings?.venuePayment?.paybill, settings?.venuePayment?.account].filter((value): value is string => Boolean(value)),
   };
 }
 

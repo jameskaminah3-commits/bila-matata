@@ -89,6 +89,8 @@ export type SanitizeContext = {
   allowedHosts?: string[];
   allowedHostSuffixes?: string[];
   officialPhones?: string[];
+  /** The business's own payment numbers (its M-Pesa till, Paybill and account), which Zaina may give as they are. */
+  officialNumbers?: string[];
   /** Exact links the business's own system returned in this turn (its checkout, tracking or payment pages). */
   allowedUrls?: string[];
 };
@@ -175,6 +177,7 @@ const PAYMENT_NUMBER_PATTERN = /\b(pay\s?bill(?:\s+(?:no\.?|number))?|till\s+(?:
 function sanitizePlainText(text: string, context: SanitizeContext): string {
   const allowedNumbers = customerNumbers(context);
   for (const phone of context.officialPhones ?? []) allowedNumbers.add(canonicalPhone(phone));
+  for (const number of context.officialNumbers ?? []) if (digitsOnly(number)) allowedNumbers.add(digitsOnly(number));
 
   return text
     .replace(PHONE_PATTERN, (match) => (allowedNumbers.has(canonicalPhone(match)) ? match : NUMBER_REMOVED))

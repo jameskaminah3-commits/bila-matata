@@ -258,12 +258,18 @@ cancellation before going live.
   No stay names needed (the default, **Numbered, no names needed**): up to
   200 posters, each with its own code and only a small mark for the team,
   No. 017, No. XVII or TG-017 (the business's initials), never a place; the
-  accent is the business's own colour. Orders, the stays table and the
-  team's new-order alert show the same mark ("Stay guest · No. XVII"), or
-  the place once it's noted. When scans go to WhatsApp, the first message
-  carries the poster's reference ("(Ref: Poster 17)"), so the WhatsApp chat
-  and its orders count for that poster too (only a poster whose code was
-  really scanned). Ordering, on WhatsApp as on the page, needs the Full
+  accent is the business's own colour. The mark says where a poster is,
+  not who the guest is: orders show "Via poster No. XVII" (or "Via the
+  poster at Coral Villas" once noted) beside the guest's own name, number
+  and delivery location, which Zaina always gets first (an address,
+  building or landmark; on WhatsApp a shared location pin, which the team
+  can open in Maps). When scans go to WhatsApp, the guest's message reads
+  only "Hi Tapas Gold! I saw your poster where I'm staying."; the poster
+  rides in it invisibly and is taken out on arrival, so the chat and its
+  orders count for that poster. Orders paid on delivery come with how to
+  pay: the business's own M-Pesa till or Paybill (QR code & link → How
+  guests pay, or Bookings → Payments) and the order's link. Ordering, on
+  WhatsApp as on the page, needs the Full
   tier. Each with its own code
   (`?stay=Poster+17`), speaking to any guest staying nearby. When one goes
   up, note it under *Note where a numbered poster went up* ("17 is at

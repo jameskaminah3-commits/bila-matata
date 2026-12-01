@@ -72,5 +72,6 @@ test("how guests pay at the place: checked, shown with a Copy button, and told t
   assert.equal(payingPrompt(null), "");
   const prompt = payingPrompt({ till: null, paybill: "247247", account: "TABLE", name: "BISTRO LTD" });
   assert.match(prompt, /M-Pesa Paybill 247247, account TABLE/);
-  assert.match(prompt, /For a booking or an order made in this chat, use its own payment link, never this\./);
+  assert.match(prompt, /with an order made here to be paid on delivery, on collection or at the table/);
+  assert.match(prompt, /For a booking or an order paid in advance in this chat, use its own payment link, never this\./);
 });

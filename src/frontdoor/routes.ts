@@ -44,7 +44,7 @@ import { TITLE_FONTS, TITLE_FONT_KEYS, type TitleFont } from "./title-fonts.ts";
 import { cachedDoorCatalogue, catalogueKind, doorCatalogue } from "./catalogue.ts";
 import { capabilitiesOf } from "../capabilities/catalog.ts";
 import { cleanSpot } from "./spot.ts";
-import { cleanPlace, cleanStay, isNumberedPoster, recordStayVisit, setStayPlace, stayReference, stayStats } from "./stay.ts";
+import { cleanPlace, cleanStay, hiddenStay, isNumberedPoster, recordStayVisit, setStayPlace, stayStats } from "./stay.ts";
 import { whatsOnView } from "../whats-on/whats-on.ts";
 import { businessOrigin, canBeSubdomain, subdomainsOn } from "./subdomains.ts";
 import { qrSvg } from "./qr.ts";
@@ -98,8 +98,10 @@ export function scanDestination(input: { base: string; businessId: string; name:
     if (site) return { kind: "website", url: site };
   }
   if (input.choice === "whatsapp" && input.whatsapp && /^https:\/\/wa\.me\/\d{8,15}$/.test(input.whatsapp)) {
-    // A stay's poster adds its reference, so the WhatsApp chat and its orders count for that poster (stay.ts).
-    const hello = spot ? `Hi ${input.name}! I'm at ${spot}.` : stay ? `${isNumberedPoster(stay) ? `Hi ${input.name}! I saw your poster where I'm staying.` : `Hi ${input.name}! I'm staying at ${stay}.`} ${stayReference(stay)}` : `Hi ${input.name}!`;
+    // A stay's poster rides along invisibly after "Hi", so the WhatsApp chat and its orders count for it (stay.ts).
+    const hello = spot ? `Hi ${input.name}! I'm at ${spot}.`
+      : stay ? `Hi${hiddenStay(stay)} ${input.name}! ${isNumberedPoster(stay) ? "I saw your poster where I'm staying." : `I'm staying at ${stay}.`}`
+      : `Hi ${input.name}!`;
     return { kind: "whatsapp", url: `${input.whatsapp}?text=${encodeURIComponent(hello)}` };
   }
   return page;

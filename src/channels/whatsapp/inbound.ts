@@ -16,7 +16,7 @@
 // Photos, voice notes and documents are kept for the team by WhatsApp's
 // media id; Zaina reads only text, and says so when that's all she got.
 
-import { stayFromMessage } from "../../frontdoor/stay.ts";
+import { attachStay, readHiddenStay } from "../../frontdoor/stay.ts";
 import { businessById } from "../../businesses/registry.ts";
 import { getBusinessSettings } from "../../businesses/settings.ts";
 import { appendEvent } from "../../conversations/store.ts";
@@ -85,8 +85,11 @@ async function openChatFor(business: Business, address: string, profileName: str
 }
 
 /** Stores one message; returns its chat, or null when there's nothing to answer (a duplicate, a reaction). */
-async function acceptMessage(ctx: WhatsappContext, business: Business, message: InboundMessage): Promise<string | null> {
-  if (message.kind === "reaction" || message.kind === "sticker") return null;
+async function acceptMessage(ctx: WhatsappContext, business: Business, received: InboundMessage): Promise<string | null> {
+  if (received.kind === "reaction" || received.kind === "sticker") return null;
+  // A stay poster's code rides invisibly in the first message (src/frontdoor/stay.ts): read, then taken out of what's kept.
+  const hidden = received.text ? readHiddenStay(received.text) : { text: received.text, stay: null };
+  const message: InboundMessage = hidden.stay ? { ...received, text: hidden.text } : received;
   // A link code, or a team member's linked number: the team's assistant, not a customer's chat.
   if (await takeOwnerMessage(ctx, business, message)) return null;
   const sessionId = await openChatFor(business, message.from, message.profileName, ctx.sessionSecret);
@@ -109,8 +112,8 @@ async function acceptMessage(ctx: WhatsappContext, business: Business, message: 
     return String(rows[0].id);
   }, business.id);
   if (!inboundId) return null;
-  // A stay poster's reference ("(Ref: Poster 17)"): the chat and its orders count for that poster.
-  if (message.text) await stayFromMessage(business.id, sessionId, message.text).catch((error) => console.error("[whatsapp] reading a poster reference failed:", error));
+  // The chat and its orders count for that poster.
+  if (hidden.stay) await attachStay(business.id, sessionId, hidden.stay).catch((error) => console.error("[whatsapp] linking a poster failed:", error));
   // STOP, START, or a rating after a feedback request: answered here, not by Zaina.
   if (await takeOutreachReply(business, sessionId, message, inboundId)) return null;
   return sessionId;

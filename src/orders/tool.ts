@@ -27,6 +27,7 @@ import { sharesPhoneNumber, textArg } from "../engine/tool-args.ts";
 import { liveIntegration } from "../integrations/store.ts";
 import { contactOf } from "../leads/extra-tools.ts";
 import { orderPayLink, tellOrderTeam } from "./notices.ts";
+import { payDetails } from "./paying.ts";
 import { getOrderSettings } from "./settings.ts";
 import { getOrderByReference, orderAmountDue, ordersOfSession, placeOrder } from "./store.ts";
 
@@ -48,7 +49,7 @@ export const placeOrderDeclaration: FunctionDeclaration = {
       },
       fulfilment: { type: Type.STRING, enum: ["delivery", "collection", "on_site"], description: "Delivered to them, they collect it, or on_site: brought to them where they are (their table or room), only when your instructions say where the customer is." },
       delivery_area: { type: Type.STRING, description: "For delivery: which of the business's delivery areas, exactly as listed in your instructions." },
-      address: { type: Type.STRING, description: "For delivery: the address or a landmark, in the customer's words." },
+      address: { type: Type.STRING, description: "For delivery: where the customer is (the building, house or unit, or a landmark), in their words; a location they shared (\"My location: …\") as it came, coordinates included." },
       when: { type: Type.STRING, description: "When they'd like it, in the customer's words." },
       pay_on_delivery: { type: Type.BOOLEAN, description: "True only if the customer chose to pay on delivery or collection and the business allows it." },
       name: { type: Type.STRING, description: "The customer's name exactly as they typed it." },
@@ -137,14 +138,24 @@ async function runPlaceOrder(args: any, context: ExtraContext) {
   if (placed.created && (order.status === "requested" || order.status === "confirmed")) {
     void tellOrderTeam(context.business, order, order.status === "requested" ? "request" : "new");
   }
+  // An order paid on delivery, on collection or at the table: the business's own M-Pesa details, given with the confirmation.
+  const payWith = order.payOnDelivery ? await payDetails(context.business.id).catch(() => null) : null;
+  const howToPay = payWith ? ` Give how to pay exactly as pay_with says (${payWith}), and the order link where they can follow it.` : " Share the order link where they can follow it.";
   const next = order.status === "awaiting_payment"
     ? "Read back the items and total, then send the payment link exactly as it is: paying there confirms the order, and the customer hears every step after that here. Say until when their items are kept."
     : order.status === "confirmed"
       ? order.spot
-        ? `Tell the customer the order is confirmed and will be brought to ${order.spot}${order.payOnDelivery ? ", to be paid when it arrives" : ""}.`
-        : `Tell the customer the order is confirmed, to be paid on ${order.fulfilment === "delivery" ? "delivery" : "collection"}, and that they'll hear here when it's ${order.fulfilment === "delivery" ? "on its way" : "ready to collect"}.`
+        ? `Tell the customer the order is confirmed and will be brought to ${order.spot}${order.payOnDelivery ? ", to be paid when it arrives" : ""}.${order.payOnDelivery ? howToPay : ""}`
+        : `Tell the customer the order is confirmed, to be paid on ${order.fulfilment === "delivery" ? "delivery" : "collection"}, and that they'll hear here when it's ${order.fulfilment === "delivery" ? "on its way" : "ready to collect"}.${howToPay}`
       : "Tell the customer the business will confirm the order here shortly (and the total, if a price depends on the details). Don't promise a time.";
-  return { ok: true, ...orderView(order, context.business.timeZone), ...(placed.note ? { note: placed.note } : {}), next_step: next };
+  return {
+    ok: true,
+    ...orderView(order, context.business.timeZone),
+    ...(payWith ? { pay_with: payWith } : {}),
+    ...(order.status === "confirmed" ? { order_link: orderPayLink(order) } : {}),
+    ...(placed.note ? { note: placed.note } : {}),
+    next_step: next,
+  };
 }
 
 async function runCheckOrder(args: any, context: ExtraContext) {

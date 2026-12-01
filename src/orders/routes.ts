@@ -263,7 +263,7 @@ export function registerOrderRoutes(app: Express, config: PlatformConfig): void 
     const [list, counts, places, settings] = await Promise.all([listOrders(business.id, filter), orderCounts(business.id), stayPlaces(business.id), getBusinessSettings(business.id)]);
     // A stay guest's order says where they're staying: the place the team noted, else the poster's mark as printed (No. XVII).
     const label = await stayLabeller(business.id, settings?.displayName ?? business.name, settings?.stayPoster?.marker);
-    res.json({ orders: list.map((order) => ({ ...publicOrder(order), ...(order.stay ? { stay_label: label(order.stay), ...(places.has(order.stay) ? { stay_place: places.get(order.stay) } : {}) } : {}) })), counts: { needs_you: counts.needsYou, active: counts.active } });
+    res.json({ orders: list.map((order) => ({ ...publicOrder(order), ...(order.stay ? { stay_label: label(order.stay).label, stay_source: label(order.stay).source, ...(places.has(order.stay) ? { stay_place: places.get(order.stay) } : {}) } : {}) })), counts: { needs_you: counts.needsYou, active: counts.active } });
   }));
 
   app.get(`${base}/orders/:orderId`, ...role("viewer"), handle(async (req, res, { business }) => {

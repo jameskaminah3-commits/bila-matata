@@ -6,6 +6,7 @@
 // one. And telling the team what needs them. Never throws.
 
 import { stayLabeller } from "../frontdoor/stay.ts";
+import { payDetails } from "./paying.ts";
 import { holdUntil, sendCustomerEmail } from "../booking/notices.ts";
 import { formatMoney } from "../booking/money.ts";
 import { getBusinessSettings } from "../businesses/settings.ts";
@@ -25,7 +26,7 @@ const base = () => process.env.PUBLIC_BASE_URL?.trim().replace(/\/+$/, "") ?? ""
 /** The order's own payment page: what it is, what's due, the business's ways to pay. */
 export const orderPayLink = (order: Pick<Order, "payToken">) => `${base()}/pay/o/${order.payToken}`;
 
-type Words = { order: Order; name: string; language: ChatLanguage; timeZone: string; collectionPoint: string | null; reason: string | null };
+type Words = { order: Order; name: string; language: ChatLanguage; timeZone: string; collectionPoint: string | null; reason: string | null; payWith?: string | null };
 
 /** "10 × Golden Fry 20L, 2 × Pishori rice 25kg". */
 const items = (order: Order) => order.lines.map((line) => `${line.quantity} × ${line.name}`).join(", ");
@@ -40,9 +41,11 @@ function text(notice: OrderNotice, w: Words): string {
     : order.fulfilment === "delivery"
     ? (sw ? `Tutakuletea ${order.address ? `${order.address}, ` : ""}${order.zone}.` : `We'll deliver to ${order.address ? `${order.address}, ` : ""}${order.zone}.`)
     : (sw ? `Utaichukua${w.collectionPoint ? ` ${w.collectionPoint}` : ""}.` : `You'll collect it${w.collectionPoint ? ` at ${w.collectionPoint}` : ""}.`);
+  // How to pay, for an order paid on delivery, on collection or at the table: the business's own M-Pesa details.
+  const how = w.payWith ? (sw ? ` Lipa kwa ${w.payWith}.` : ` Pay by ${w.payWith}.`) : "";
   const payNote = !order.payOnDelivery ? ""
-    : order.spot ? (sw ? ` Utalipa ${total} ikifika.` : ` You'll pay ${total} when it arrives.`)
-    : (sw ? ` Utalipa ${total} ${order.fulfilment === "delivery" ? "ukiletewa" : "ukichukua"}.` : ` You'll pay ${total} on ${order.fulfilment === "delivery" ? "delivery" : "collection"}.`);
+    : order.spot ? (sw ? ` Utalipa ${total} ikifika.${how}` : ` You'll pay ${total} when it arrives.${how}`)
+    : (sw ? ` Utalipa ${total} ${order.fulfilment === "delivery" ? "ukiletewa" : "ukichukua"}.${how}` : ` You'll pay ${total} on ${order.fulfilment === "delivery" ? "delivery" : "collection"}.${how}`);
   switch (notice) {
     case "awaiting_payment":
       return sw
@@ -94,7 +97,8 @@ export async function tellOrderCustomer(business: Business, order: Order, notice
     await runForBusiness(business.id, async () => {
       const [settings, orderSettings] = await Promise.all([getBusinessSettings(business.id), getOrderSettings(business.id)]);
       const session = order.sessionId ? await getSession(order.sessionId) : undefined;
-      const words: Words = { order, name: settings?.displayName ?? business.name, language: session?.language ?? "en", timeZone: business.timeZone, collectionPoint: orderSettings.collectionPoint, reason };
+      const payWith = order.payOnDelivery ? await payDetails(business.id).catch(() => null) : null;
+      const words: Words = { order, name: settings?.displayName ?? business.name, language: session?.language ?? "en", timeZone: business.timeZone, collectionPoint: orderSettings.collectionPoint, reason, payWith };
       const message = text(notice, words);
       if (session) {
         await appendEvent({ businessId: business.id, sessionId: session.id, actor: "ZAINA_REASONING", content: message });
@@ -113,8 +117,8 @@ export async function tellOrderCustomer(business: Business, order: Order, notice
 /** Tells the team what needs them, or what's worth knowing. */
 export async function tellOrderTeam(business: Business, order: Order, what: "request" | "new" | "paid" | "code" | "conflict", extra = ""): Promise<void> {
   // A stay guest's order says which poster (or stay) it came from, as the team knows it.
-  const stay = order.stay ? await stayLabelFor(business, order.stay).catch(() => order.stay) : null;
-  const summary = `${orderSummary(order)}${stay ? ` · stay guest (${stay})` : ""}${extra ? `. ${extra}` : ""}`.slice(0, 400);
+  const source = order.stay ? await staySourceFor(business, order.stay).catch(() => `Via poster (${order.stay})`) : null;
+  const summary = `${orderSummary(order)}${source ? ` · ${source[0].toLowerCase()}${source.slice(1)}` : ""}${extra ? `. ${extra}` : ""}`.slice(0, 400);
   return alertTeam(business, { kind: "order", what, orderId: order.id, sessionId: order.sessionId, summary }).catch((error) => console.error(`[orders] alerting the team about ${order.reference} failed:`, error));
 }
 
@@ -129,7 +133,8 @@ export async function afterOrderSettlement(business: Business, settled: OrderSet
   }
 }
 
-async function stayLabelFor(business: Business, stay: string): Promise<string> {
+/** How a stay guest's order came, as the team knows the poster: "Via poster No. XVII", or "Via the poster at Coral Villas". */
+async function staySourceFor(business: Business, stay: string): Promise<string> {
   const settings = await getBusinessSettings(business.id);
-  return (await stayLabeller(business.id, settings?.displayName ?? business.name, settings?.stayPoster?.marker))(stay);
+  return (await stayLabeller(business.id, settings?.displayName ?? business.name, settings?.stayPoster?.marker))(stay).source;
 }

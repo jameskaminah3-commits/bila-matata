@@ -19,6 +19,7 @@
 // part and rejects a follow-up that omits it, so the model's raw content is
 // pushed back verbatim rather than rebuilt from the functionCalls accessor.
 
+import { getBookingSettings, paymentOptionsOf } from "../booking/settings.ts";
 import { GoogleGenAI, type Content } from "@google/genai";
 import { getSecret } from "../businesses/secrets.ts";
 import { getBusinessSettings, replyRulesFor } from "../businesses/settings.ts";
@@ -171,7 +172,7 @@ function maskPII(value: any): any {
   if (!value || typeof value !== "object") return value;
   const out: any = Array.isArray(value) ? [...value] : { ...value };
   for (const key of Object.keys(out)) {
-    if ((key === "public_url" || key === "payment_link") && typeof out[key] === "string") continue;
+    if ((key === "public_url" || key === "payment_link" || key === "order_link") && typeof out[key] === "string") continue;
     if (/phone|email|card|token|secret|link|key/i.test(key) && typeof out[key] === "string") {
       out[key] = "***masked***";
     } else if (typeof out[key] === "object") {
@@ -478,7 +479,11 @@ async function runLockedTurn(input: TurnInput, connector: BusinessConnector, rec
     if (finalText === null) finalText = texts(language).noAnswer;
     finalText = replaceMediaUrls(finalText, customerLinks.at(-1)?.url);
     if (!finalTextIsServerWritten) {
-      finalText = sanitizeModelText(finalText, { customerTexts, ...replyRulesFor(await getBusinessSettings(business.id)), allowedUrls: systemLinks });
+      const rules = replyRulesFor(await getBusinessSettings(business.id));
+      // And the M-Pesa details it takes payments with (Bookings → Payments), which orders paid on delivery give too.
+      const takes = paymentOptionsOf(await getBookingSettings(business.id)).mpesaManual;
+      const officialNumbers = [...rules.officialNumbers, ...(takes ? [takes.number, ...(takes.account ? [takes.account] : [])] : [])];
+      finalText = sanitizeModelText(finalText, { customerTexts, ...rules, officialNumbers, allowedUrls: systemLinks });
     }
     finalText = composeCustomerReply(finalText, turnPayments, language);
     const linkContext = /listing|property|photos?|view|see|pay|booking/i.test(message) ? customerLinks : turnCustomerLinks;

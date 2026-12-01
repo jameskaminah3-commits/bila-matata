@@ -209,7 +209,7 @@ test("a stay's poster has its own code: counted for that stay, and its guest get
     assert.equal(response.status, 200);
     return ((await response.json()) as { reply: string }).reply;
   };
-  assert.equal(await say(`TEST:has64 ${b64('scanned the poster at "Nyali Sunset"')}`), "yes");
+  assert.equal(await say(`TEST:has64 ${b64('scanned its poster at "Nyali Sunset"')}`), "yes");
   assert.equal(await say(`TEST:has64 ${b64('"A free welcome shot with your first order"')}`), "yes");
   assert.equal(await say(`TEST:has64 ${b64("they scanned the code at")}`), "no", "not told they're at a table");
   await say("Two masala chips please. I'm Wanjiru, 0711 222 555");
@@ -251,7 +251,7 @@ test("a numbered stay poster counts from its first scan; once the team notes whe
   assert.equal((await staff("kibanda", "PUT", "/front-door/stays", { stay: "<script>", place: "Bahari Guest House" })).status, 400);
   const noted = await staff("kibanda", "PUT", "/front-door/stays", { stay: "Poster 17", place: "Bahari Guest House" });
   assert.equal(noted.status, 200, JSON.stringify(noted.body));
-  assert.equal(await say(`TEST:has64 ${b64('scanned the poster at "Bahari Guest House"')}`), "yes");
+  assert.equal(await say(`TEST:has64 ${b64('scanned its poster at "Bahari Guest House"')}`), "yes");
   await say("One masala chips please. I'm Otieno, 0722 333 666");
   const placed = said(await say(`TEST:raw64 place_order ${b64({ items: [{ id: ids["Masala chips"], quantity: 1 }], name: "Otieno", phone: "0722 333 666", fulfilment: "delivery", delivery_area: "Kilimani", address: "Bahari Guest House, room 2", pay_on_delivery: true })}`));
   assert.equal(placed.ok, true, JSON.stringify(placed));

@@ -12,6 +12,7 @@ import { createHmac, createECDH, randomBytes } from "node:crypto";
 import { after, before, test } from "node:test";
 import webpush from "web-push";
 import { apiFor, eventually, PASSWORD, sleep, startPlatform, type Api, type Platform } from "./harness.ts";
+import { hiddenStay } from "../../src/frontdoor/stay.ts";
 
 const PORT = 5073;
 const APP_SECRET = "meta-app-secret-for-tests-0123456789";
@@ -641,7 +642,7 @@ test("the widget script loads on any website; the console is served with a stric
   assert.equal(other.headers.get("access-control-allow-origin"), null);
 });
 
-test("a stay poster that opens WhatsApp: the guest orders on WhatsApp, and the chat and order count for that poster, by its printed mark", async () => {
+test("a stay poster that opens WhatsApp: the guest orders there with their own location, gets how to pay, and the chat and order count for that poster", async () => {
   const b64 = (value: unknown) => Buffer.from(typeof value === "string" ? value : JSON.stringify(value)).toString("base64");
   const staff = (method: string, route: string, body?: unknown) => api(method, `/v1/staff/businesses/acme${route}`, body, ownerToken);
   // Acme's number back on WhatsApp (an earlier test disconnected it), taking orders (the Full tier), delivering
@@ -653,31 +654,50 @@ test("a stay poster that opens WhatsApp: the guest orders on WhatsApp, and the c
   const item = await staff("POST", "/price-list", { section: "Food", name: "Chicken pilau", price: "450" });
   assert.equal(item.status, 201, JSON.stringify(item.body));
   assert.equal((await staff("PUT", "/order-settings", { delivery: true, zones: [{ name: "Nyali", fee: 200 }], collection: false, pay_on_delivery: true })).status, 200);
-  assert.equal((await staff("PATCH", "/settings", { qrDestination: "whatsapp", stayPoster: { marker: "roman" } })).status, 200);
+  assert.equal((await staff("PATCH", "/settings", { qrDestination: "whatsapp", stayPoster: { marker: "roman" }, venuePayment: { till: "5123456", name: "ACME GUESTHOUSE" } })).status, 200);
 
-  // A guest scans poster No. VII: counted, then WhatsApp opens with the poster's reference in the message.
+  // A guest scans poster No. VII: counted, then WhatsApp opens with a plain greeting; the poster rides in it invisibly.
   const scan = await fetch(`${platform.base}/q/acme?stay=Poster+7`, { headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X)" }, redirect: "manual" });
   assert.equal(scan.status, 302);
   const opened = new URL(scan.headers.get("location")!);
   assert.equal(opened.origin, "https://wa.me");
   const hello = opened.searchParams.get("text")!;
-  assert.match(hello, /^Hi .+! I saw your poster where I'm staying\. \(Ref: Poster 7\)$/);
+  assert.equal(hello.replace(/[\u200B\u200C\u2060]/g, ""), "Hi Acme Guesthouse! I saw your poster where I'm staying.", "nothing more to read than that");
+  assert.ok(hello.includes(hiddenStay("Poster 7")));
 
   const guest = nextCustomer();
   await webhook(text(guest, hello, "Amina Hassan").payload);
   await eventually(() => repliesTo(guest).length > 0, "Zaina answered the guest");
   assert.equal((await chatOf(guest)).stay, "Poster 7", "the WhatsApp chat counts for poster 7");
+  const said = async () => (await platform.db.query("select content from chat_events where session_id = $1 and actor = 'USER' order by id", [(await chatOf(guest)).id])).rows.map((row) => row.content as string);
+  const kept = (await said())[0];
+  assert.equal(kept, "Hi Acme Guesthouse! I saw your poster where I'm staying.", "the team and Zaina see the message as the guest wrote it");
   const ask = async (message: string) => {
     const before = repliesTo(guest).length;
     await webhook(text(guest, message, "Amina Hassan").payload);
     return eventually(() => repliesTo(guest).length > before && repliesTo(guest).at(-1)!, `Zaina answered: ${message.slice(0, 30)}`);
   };
-  assert.equal(await ask(`TEST:has64 ${b64("which one isn't recorded")}`), "yes", "Zaina knows a stay's guest is ordering, and asks where they're staying");
+  // (The test's limit is six messages a minute per chat: one check of what Zaina is told is enough here.)
+  assert.equal(await ask(`TEST:has64 ${b64("first get their own delivery area and exact location")}`), "yes", "Zaina knows how the guest found the business, and still asks where they are");
   await ask("Two chicken pilau please, delivered. I'm Amina.");
+  // Without a location, there's no delivery order.
+  const unplaced = JSON.parse((await ask(`TEST:raw64 place_order ${b64({ items: [{ id: item.body.id ?? item.body.item?.id, quantity: 2 }], name: "Amina", phone: `+${guest}`, fulfilment: "delivery", delivery_area: "Nyali", pay_on_delivery: true })}`)).replace(/^System said: /, ""));
+  assert.equal(unplaced.error, "address_required");
+  // The guest shares a location pin on WhatsApp: it arrives as words Zaina can use.
+  const pin = customerMessage(guest, { type: "location", location: { latitude: -4.04123, longitude: 39.71234, name: "Coral Villas", address: "Links Road, Nyali" } }, "Amina Hassan");
+  const beforePin = repliesTo(guest).length;
+  await webhook(pin.payload);
+  await eventually(() => repliesTo(guest).length > beforePin, "Zaina answered the pin");
+  assert.ok((await said()).includes("My location: Coral Villas, Links Road, Nyali (-4.04123, 39.71234)"), "the pin, as words");
   // Zaina places it with the guest's WhatsApp number (never asked for) and the address they give.
-  const placed = JSON.parse((await ask(`TEST:raw64 place_order ${b64({ items: [{ id: item.body.id ?? item.body.item?.id, quantity: 2 }], name: "Amina", phone: `+${guest}`, fulfilment: "delivery", delivery_area: "Nyali", address: "Coral Villas, unit 3", pay_on_delivery: true })}`)).replace(/^System said: /, ""));
+  const placed = JSON.parse((await ask(`TEST:raw64 place_order ${b64({ items: [{ id: item.body.id ?? item.body.item?.id, quantity: 2 }], name: "Amina", phone: `+${guest}`, fulfilment: "delivery", delivery_area: "Nyali", address: "Coral Villas, Links Road, Nyali (-4.04123, 39.71234), unit 3", pay_on_delivery: true })}`)).replace(/^System said: /, ""));
   assert.equal(placed.ok, true, JSON.stringify(placed));
   assert.equal(placed.total, "KSh 1,100", "two pilau and the Nyali delivery fee");
+  // How to pay comes with the confirmation: the business's own till, and the order's link.
+  assert.equal(placed.pay_with, "M-Pesa Buy Goods till 5123456 (shows as ACME GUESTHOUSE)");
+  // The order's own page, to follow it (https in production; this test server is plain http, so the reply leaves it out).
+  assert.ok("order_link" in placed);
+  assert.match(placed.next_step, /M-Pesa Buy Goods till 5123456/);
   const chat = await chatOf(guest);
   const [order] = (await platform.db.query("select id, stay, fulfilment, address, status, customer_phone from orders where business_id = 'acme' and session_id = $1", [chat.id])).rows;
   assert.equal(order.stay, "Poster 7");
@@ -687,10 +707,14 @@ test("a stay poster that opens WhatsApp: the guest orders on WhatsApp, and the c
   // The team sees it as the poster shows it, and the dashboard counts the scan, the chat and the order.
   const listed = (await staff("GET", "/orders?filter=all")).body.orders.find((entry: { id: string }) => entry.id === order.id);
   assert.equal(listed.stay_label, "No. VII");
+  assert.equal(listed.stay_source, "Via poster No. VII", "where the guest found the business, not who they are");
+  assert.equal(listed.customer.name, "Amina");
   assert.deepEqual((await staff("GET", "/front-door")).body.stays.find((row: { stay: string }) => row.stay === "Poster 7"), { stay: "Poster 7", place: null, scans: 1, chats: 1, orders: 1 });
   // Once the team notes where it went up, the order says the place.
   assert.equal((await staff("PUT", "/front-door/stays", { stay: "Poster 7", place: "Coral Villas" })).status, 200);
-  assert.equal((await staff("GET", "/orders?filter=all")).body.orders.find((entry: { id: string }) => entry.id === order.id).stay_label, "Coral Villas");
+  const placedAt = (await staff("GET", "/orders?filter=all")).body.orders.find((entry: { id: string }) => entry.id === order.id);
+  assert.equal(placedAt.stay_label, "Coral Villas");
+  assert.equal(placedAt.stay_source, "Via the poster at Coral Villas");
 
   // The order's progress reaches the guest on WhatsApp.
   const before = repliesTo(guest).length;
@@ -698,10 +722,11 @@ test("a stay poster that opens WhatsApp: the guest orders on WhatsApp, and the c
   assert.equal(moved.status, 200, JSON.stringify(moved.body));
   const update = await eventually(() => repliesTo(guest).length > before && repliesTo(guest).at(-1)!, "the guest heard the order is on its way");
   assert.match(update, /on its way|njiani/i);
+  assert.match(update, /Pay by M-Pesa Buy Goods till 5123456/, "and how to pay, again, when it's at the door");
 
-  // A reference typed for a poster nobody scanned counts for nothing.
+  // A hidden code for a poster nobody scanned counts for nothing.
   const stranger = nextCustomer();
-  await webhook(text(stranger, "Hi! (Ref: Poster 99)", "Kevin").payload);
+  await webhook(text(stranger, `Hi${hiddenStay("Poster 99")} there!`, "Kevin").payload);
   await eventually(() => repliesTo(stranger).length > 0, "Zaina answered");
   assert.equal((await chatOf(stranger)).stay, null);
 });
