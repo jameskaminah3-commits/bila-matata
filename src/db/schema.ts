@@ -287,6 +287,8 @@ export const businessSettings = pgTable("business_settings", {
   venuePayment: jsonb("venue_payment").$type<VenuePayment>(),
   /** What guests who scan a stay's poster are offered (the business's own words, up to 100 characters). */
   stayPerk: text("stay_perk"),
+  /** The words on its posters for stays, in its own voice (each optional; the defaults fill the rest). */
+  stayPoster: jsonb("stay_poster").$type<StayPosterWords | null>(),
   /** Whose picture the chat shows: Zaina's face, or the business's logo. */
   chatAvatar: text("chat_avatar").$type<"zaina" | "logo">().notNull().default("zaina"),
   /** Whether the business's own page on this service (/c/<business>, behind its QR code) is open. */
@@ -317,6 +319,8 @@ export const businessSettings = pgTable("business_settings", {
   updatedBy: uuid("updated_by"),
 });
 export type BusinessSettings = typeof businessSettings.$inferSelect;
+/** A stay poster's words: the line above the headline, the headline, the line under it, up to three points, the call under the code. */
+export type StayPosterWords = { eyebrow?: string; headline?: string; subhead?: string; points?: string[]; call?: string };
 export type WidgetSeen = { loaded?: { origin: string; at: string } | null; refused?: Array<{ origin: string; at: string }> };
 
 export const businessSecrets = pgTable("business_secrets", {

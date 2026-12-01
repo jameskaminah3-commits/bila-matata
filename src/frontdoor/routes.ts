@@ -398,6 +398,7 @@ export function registerFrontDoorRoutes(app: Express, config: PlatformConfig): v
         cover_url: brand.cover_url,
         // Stays' posters: the guest offer they print, whether the business delivers, and each stay's scans, chats and orders.
         stay_perk: settings?.stayPerk ?? null,
+        stay_poster: settings?.stayPoster ?? null,
         delivers: Boolean(settings?.orderSettings?.delivery && settings.orderSettings.zones?.length),
         stays,
         // The page's catalogue tab ("Browse Menu"), if it has one: the printed cards say the same.

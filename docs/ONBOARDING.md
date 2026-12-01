@@ -262,7 +262,14 @@ cancellation before going live.
   Bahari Guest House"): its scans count from day one, Zaina asks a guest
   where they're staying until it's noted and uses the place after, and
   orders show the place. The poster prints full-bleed A4 (edge to edge,
-  250–300 gsm matte or satin card); it scales well to A5.
+  250–300 gsm matte or satin card); it scales well to A5. For the most
+  luxurious finish, ask the print shop to foil-stamp the gold.
+  **Words on the poster** (same section) puts it in the venue's voice: the
+  line above the headline, the headline (words after a dash print in gold
+  on a second line), the line under it, three points and the call under
+  the code; empty lines keep ours. A live preview beside the form shows the
+  poster as it will print. Only promise what the venue does: Zaina answers
+  from its setup (menu, delivery areas, bookings), not from the poster.
 - Every page and printed card says *Powered by Bila Matata*
   (bilamatata.com).
 - **Business cards** (Settings): included with their plan. Download the

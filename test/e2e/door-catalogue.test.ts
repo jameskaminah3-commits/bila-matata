@@ -227,6 +227,13 @@ test("a stay's poster has its own code: counted for that stay, and its guest get
   const door = await staff("kibanda", "GET", "/front-door");
   assert.deepEqual(door.body.stays, [{ stay: "Nyali Sunset", place: null, scans: 1, chats: 1, orders: 1 }]);
   assert.equal(door.body.stay_perk, "A free welcome shot with your first order");
+  // The poster's words, in the business's own voice; another business's stay the same.
+  assert.equal(door.body.stay_poster, null);
+  assert.equal((await staff("kibanda", "PATCH", "/settings", { stayPoster: { headline: "<i>x</i>" } })).status, 400);
+  const words = await staff("kibanda", "PATCH", "/settings", { stayPoster: { headline: "Staying in—or stepping out?", points: ["◆ Live DJs every Friday"], call: "Scan to explore" } });
+  assert.equal(words.status, 200, JSON.stringify(words.body));
+  assert.deepEqual((await staff("kibanda", "GET", "/front-door")).body.stay_poster, { headline: "Staying in—or stepping out?", points: ["Live DJs every Friday"], call: "Scan to explore" });
+  assert.equal((await staff("palm", "GET", "/front-door")).body.stay_poster, null);
   assert.equal(door.body.delivers, true);
   assert.deepEqual((await staff("palm", "GET", "/front-door")).body.stays, []);
 });

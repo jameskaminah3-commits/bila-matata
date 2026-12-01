@@ -24,6 +24,8 @@ const MAX_STAYS = 50;
 const MAX_STAY_POSTERS = 200;
 /** A poster printed before anyone knew which stay it would go to. */
 const isNumberedPoster = (stay: string) => /^Poster \d{1,4}$/.test(stay);
+/** A stay poster's words, each optional: the line above the headline, the headline, the line under it, up to three points, the call under the code. */
+export type StayWords = { eyebrow?: string; headline?: string; subhead?: string; points?: string[]; call?: string };
 /** One stay's poster: its code, and what it says. A numbered poster has no stay name yet, only its number. */
 type StayPoster = { stay: string; svg: string; label: string | null; number: number | null };
 /** A table's or a stay's name in a code: short and plain (the service checks it the same way). */
@@ -60,6 +62,8 @@ export type Door = {
   cover_url?: string | null;
   /** What guests who scan a stay's poster are offered, in the business's words. */
   stay_perk?: string | null;
+  /** The words on its stay posters, in its own voice; missing ones take the defaults. */
+  stay_poster?: StayWords | null;
   /** Whether the business has delivery areas set, so a stay's guest can order to their door. */
   delivers?: boolean;
   /** Each stay's scans, chats and orders over the last 30 days, best first. */
@@ -115,12 +119,21 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
   const [stayPosters, setStayPosters] = useState<StayPoster[] | null>(null);
   const stayAction = useAction();
   const [placing, setPlacing] = useState({ number: "", place: "" });
+  // The poster's words as being edited (null: as saved), shown live in the preview.
+  const [words, setWords] = useState<StayWords | null>(null);
+  const wordsAction = useAction();
+  const [fontsReady, setFontsReady] = useState(0);
   const placeAction = useAction();
   const [classic, setClassic] = useState(false);
   const action = useAction();
   const route = useAction();
   const canEdit = atLeast(props.role, "manager");
   useEffect(() => setDoor(loaded.data), [loaded.data]);
+  // The preview uses the venue's own lettering, as the print does; it's refitted whenever it changes.
+  useEffect(() => {
+    if (door?.print) void loadPrintFont(door.print).then(() => setFontsReady((count) => count + 1));
+  }, [door?.print?.font_url]);
+  useEffect(() => fitPoster(".stay-preview .print-root"));
   // Print once the sheet is on the page, then put the dashboard back.
   useEffect(() => {
     if (!sheet) return;
@@ -157,6 +170,22 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
   const visits = door.stats.link.visits;
   const chats = door.stats.qr.chats + door.stats.link.chats + door.stats.card.chats;
   const offer = perk ?? door.stay_perk ?? "";
+  const shownWords: StayWords = words ?? door.stay_poster ?? {};
+  const wordsChanged = words !== null && JSON.stringify(cleanWords(words)) !== JSON.stringify(door.stay_poster ?? null);
+  const saveWords = async () => {
+    const saved = cleanWords(words ?? {});
+    await api("PATCH", businessPath(props.businessId, "/settings"), { stayPoster: saved });
+    setDoor({ ...door, stay_poster: saved });
+    setWords(null);
+  };
+  const setWord = (key: "eyebrow" | "headline" | "subhead" | "call", value: string) => setWords({ ...shownWords, [key]: value });
+  const setPoint = (index: number, value: string) => {
+    const points = [0, 1, 2].map((at) => (at === index ? value : shownWords.points?.[at] ?? ""));
+    setWords({ ...shownWords, points });
+  };
+  const previewEntry: StayPoster = stayMode === "numbered"
+    ? { stay: `Poster ${stayRun.start || 1}`, svg: door.qr_svg, label: null, number: stayRun.start || 1 }
+    : { stay: "preview", svg: door.qr_svg, label: stayNames.split(/\n/).map((line) => line.trim()).find(Boolean) ?? null, number: null };
 
   return (
     <div className="stack">
@@ -301,6 +330,8 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
         {door.delivers ? <p className="muted small">Put posters only in stays inside your delivery areas, by the fridge or the door, or in the welcome pack beside the Wi-Fi details.</p> : (
           <p className="message">You haven't set delivery areas yet. Guests can still see your menu and come over; add delivery areas under Orders so they can order to their door.</p>
         )}
+        <div className="stays-layout">
+        <div className="stays-main">
         <form className="print-numbered" onSubmit={(event) => {
           event.preventDefault();
           const names = [...new Set(stayNames.split(/\n/).map((line) => line.replace(/\s+/g, " ").trim()).filter(Boolean))];
@@ -322,10 +353,19 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
             }
             if (wanted && (wanted.length < 2 || wanted.length > 100)) throw new Error("Keep the guest offer to 100 characters.");
             // The offer is printed and told to the assistant: saved first, so what guests read is what she confirms.
+            const next = { ...door };
             if (canEdit && wanted !== (door.stay_perk ?? "")) {
               await api("PATCH", businessPath(props.businessId, "/settings"), { stayPerk: wanted || null });
-              setDoor({ ...door, stay_perk: wanted || null });
+              next.stay_perk = wanted || null;
             }
+            // So are the words, so the next print (and the team) see the same poster.
+            if (canEdit && wordsChanged) {
+              const saved = cleanWords(words ?? {});
+              await api("PATCH", businessPath(props.businessId, "/settings"), { stayPoster: saved });
+              next.stay_poster = saved;
+              setWords(null);
+            }
+            setDoor(next);
             // The codes are made ten at a time, so a long run stays gentle on a slow phone and on the service.
             const posters: StayPoster[] = [];
             for (let first = 0; first < entries.length; first += 10) {
@@ -360,12 +400,42 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
           <Field label="Guest offer (optional)" hint={`Printed on the poster and told to ${door.assistant}, so she confirms it. For example: A free welcome shot with your first order.`} wide>
             <input value={offer} maxLength={100} disabled={!canEdit} onChange={(event) => setPerk(event.target.value)} placeholder="A free welcome shot with your first order" />
           </Field>
+          <details className="poster-words" open={Boolean(door.stay_poster) || undefined}>
+            <summary>Words on the poster</summary>
+            <p className="muted small">In your own voice. Leave any line empty for ours. Only promise what you do: {door.assistant} answers guests from what you've set up, not from the poster.</p>
+            <div className="form-grid">
+              <Field label="Line above the headline" wide><input value={shownWords.eyebrow ?? ""} maxLength={60} disabled={!canEdit} onChange={(event) => setWord("eyebrow", event.target.value)} placeholder={previewEntry.label ? `For guests at ${previewEntry.label}` : "For guests staying nearby"} /></Field>
+              <Field label="Headline" hint="Words after a dash (—) print in gold on a second line; otherwise the last word is gold." wide><input value={shownWords.headline ?? ""} maxLength={60} disabled={!canEdit} onChange={(event) => setWord("headline", event.target.value)} placeholder="Hungry tonight?" /></Field>
+              <Field label="Line under the headline" wide><textarea rows={2} value={shownWords.subhead ?? ""} maxLength={180} disabled={!canEdit} onChange={(event) => setWord("subhead", event.target.value)} placeholder="Order on your phone and we'll bring it to your door. Or come over and join us." /></Field>
+              {[0, 1, 2].map((index) => (
+                <Field key={index} label={`Point ${index + 1}`} wide><input value={shownWords.points?.[index] ?? ""} maxLength={70} disabled={!canEdit} onChange={(event) => setPoint(index, event.target.value)} placeholder={["Delivered to your door", "The full menu and what's on tonight", `Ask ${door.assistant} anything, day or night`][index]} /></Field>
+              ))}
+              <Field label="Under the code"><input value={shownWords.call ?? ""} maxLength={24} disabled={!canEdit} onChange={(event) => setWord("call", event.target.value)} placeholder={door.delivers ? "Scan to order" : "Scan for menu"} /></Field>
+            </div>
+            {canEdit ? (
+              <div className="actions start">
+                <Button small kind="secondary" busy={wordsAction.busy} disabled={!wordsChanged} onClick={() => void wordsAction.run(saveWords, "The poster's words are saved.")}>Save the words</Button>
+                <Button small busy={wordsAction.busy} disabled={!door.stay_poster && !words} onClick={() => { setWords({}); void wordsAction.run(async () => { await api("PATCH", businessPath(props.businessId, "/settings"), { stayPoster: null }); setDoor({ ...door, stay_poster: null }); setWords(null); }, "Back to our words."); }}>Use our words</Button>
+              </div>
+            ) : null}
+            <Message message={wordsAction.message} />
+          </details>
           <Message message={stayAction.message} />
           <div className="actions start">
             <button type="submit" className="button primary small" disabled={stayAction.busy}>Print stay posters</button>
           </div>
           <p className="muted small">Full-bleed A4: ask the print shop to print edge to edge on 250–300 gsm matte or satin card. It also prints well at A5 for a fridge or a welcome pack.</p>
         </form>
+        </div>
+        <figure className="stay-preview-wrap">
+          <div className="stay-preview" data-fonts={fontsReady}>
+            <div className={`print-root stays look-${printLook} preview`} ref={(node) => printVars(node, door, printLook)}>
+              <StayPosterPage door={door} entry={previewEntry} words={shownWords} perk={offer.trim() || null} menu={door.browse === "Browse Menu" || door.print?.kind === "restaurant"} chat={door.print?.chat !== false} caption={captionFor(door.browse, door.print?.kind, door.print?.chat !== false)} address={door.url.replace(/^https?:\/\//, "")} />
+            </div>
+          </div>
+          <figcaption className="muted small">Preview. Each printed poster gets its own code; the look follows Ivory or Dark lounge above.</figcaption>
+        </figure>
+        </div>
         {canEdit ? (
           <form className="place-poster" onSubmit={(event) => {
             event.preventDefault();
@@ -464,13 +534,14 @@ export function captionFor(browse: string | null, kind: string | undefined, chat
  * shrinks a step at a time (never below 64mm, still easily scanned) until
  * everything fits.
  */
-function fitPoster(): void {
-  for (const poster of Array.from(document.querySelectorAll<HTMLElement>(".print-root .print-poster, .print-root .print-stay"))) {
+function fitPoster(root = ".print-root:not(.preview)"): void {
+  for (const poster of Array.from(document.querySelectorAll<HTMLElement>(`${root} .print-poster, ${root} .print-stay`))) {
     const qr = poster.querySelector<HTMLElement>(".print-qr");
     if (!qr) continue;
-    // A stay's poster starts from its own size (its code sits beside the offer) and stays large enough for across a room.
+    // A stay's poster starts from its own size (its code sits beside the points) and stays large enough for across a room.
     const stay = poster.classList.contains("print-stay");
-    let size = stay ? Math.round(qr.getBoundingClientRect().width * 25.4 / 96) : 100;
+    if (stay) qr.style.width = qr.style.height = "";
+    let size = stay ? Math.round(qr.offsetWidth * 25.4 / 96) : 100;
     const least = stay ? 46 : 64;
     while (poster.scrollHeight > poster.clientHeight + 1 && size > least) {
       size -= 2;
@@ -508,6 +579,41 @@ const contrast = (a: [number, number, number], b: [number, number, number]) => {
   return (hi + 0.05) / (lo + 0.05);
 };
 const toHex = (rgb: number[]) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
+
+const mix = (hex: string, toward: [number, number, number], amount: number) => toHex(channels(hex).map((value, index) => value + (toward[index] - value) * amount));
+
+/** The printed colours on a sheet: the business's, its accent on paper, and a foil from the accent (a light and a deep tone around it). */
+function printVars(node: HTMLElement | null, door: Door, look: Look): void {
+  if (!node) return;
+  const accent = printAccent(door.color, look);
+  const high = mix(accent, [255, 250, 235], 0.3);
+  const deep = mix(accent, [0, 0, 0], 0.38);
+  node.style.setProperty("--print-brand", door.color);
+  node.style.setProperty("--print-on-brand", door.on_color);
+  node.style.setProperty("--print-accent", accent);
+  node.style.setProperty("--print-accent-hi", high);
+  node.style.setProperty("--print-accent-lo", deep);
+  node.style.setProperty("--print-foil", `linear-gradient(100deg, ${deep} 0%, ${high} 24%, ${accent} 46%, ${high} 66%, ${deep} 88%, ${accent} 100%)`);
+  node.style.setProperty("--print-display-weight", String(door.print?.font_weight ?? 700));
+}
+
+/** The words as saved: tidy, the empty ones left out, null when none are left. */
+function cleanWords(words: StayWords): StayWords | null {
+  const tidy = (value?: string) => value?.replace(/^\s*[◆◇•·*\-–]+\s*/u, "").replace(/\s+/g, " ").trim() || undefined;
+  const clean: StayWords = { eyebrow: tidy(words.eyebrow), headline: tidy(words.headline), subhead: tidy(words.subhead), call: tidy(words.call) };
+  const points = (words.points ?? []).map((point) => tidy(point)).filter((point): point is string => Boolean(point));
+  if (points.length) clean.points = points;
+  for (const key of Object.keys(clean) as Array<keyof StayWords>) if (clean[key] === undefined) delete clean[key];
+  return Object.keys(clean).length ? clean : null;
+}
+
+/** "Staying in—or stepping out?": the words after the dash go in gold on their own line; otherwise the last word is gold. */
+export function splitHeadline(text: string): { lead: string; accent: string; broken: boolean } {
+  const dash = text.search(/[—–]/);
+  if (dash > 0 && dash < text.trimEnd().length - 1) return { lead: text.slice(0, dash + 1).trim(), accent: text.slice(dash + 1).trim(), broken: true };
+  const space = text.trimEnd().lastIndexOf(" ");
+  return space > 0 ? { lead: `${text.slice(0, space)} `, accent: text.slice(space + 1).trim(), broken: false } : { lead: "", accent: text.trim(), broken: false };
+}
 
 /** The accent on paper: the business's colour where it reads, deepened on ivory, or gold on a dark card. */
 export function printAccent(color: string, look: Look): string {
@@ -581,12 +687,7 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
   return (
     <div
       className={`print-root ${sheet} look-${look}`}
-      ref={(node) => {
-        node?.style.setProperty("--print-brand", door.color);
-        node?.style.setProperty("--print-on-brand", door.on_color);
-        node?.style.setProperty("--print-accent", printAccent(door.color, look));
-        node?.style.setProperty("--print-display-weight", String(door.print?.font_weight ?? 700));
-      }}
+      ref={(node) => printVars(node, door, look)}
     >
       {sheet === "poster" ? (
         <div className="print-poster">
@@ -604,7 +705,7 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
           <div className="print-foot"><p className="print-address">{address}</p><p className="print-powered">{POWERED}</p></div>
         </div>
       ) : null}
-      {sheet === "stays" ? (props.stays ?? []).map((entry) => <StayPosterPage key={entry.stay} door={door} entry={entry} menu={menu} chat={chat} caption={caption} address={address} />) : null}
+      {sheet === "stays" ? (props.stays ?? []).map((entry) => <StayPosterPage key={entry.stay} door={door} entry={entry} words={door.stay_poster} perk={door.stay_perk ?? null} menu={menu} chat={chat} caption={caption} address={address} />) : null}
       {sheet === "cards" ? (numbered ? chunk(numbered, 2) : [[undefined, undefined]]).map((pair, page) => (
         <div className="print-cards" key={page}>{pair.map((entry, index) => card(page * 2 + index, entry))}</div>
       )) : null}
@@ -615,46 +716,75 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
   );
 }
 
+/** Art Deco corners and a double hairline frame, drawn in millimetres on the A4 page. */
+function StayFrame() {
+  const fan = [15, 30, 45, 60, 75].map((degrees) => {
+    const angle = (degrees * Math.PI) / 180;
+    return `M${(9.4 + 6 * Math.cos(angle)).toFixed(2)} ${(9.4 + 6 * Math.sin(angle)).toFixed(2)}L${(9.4 + 17 * Math.cos(angle)).toFixed(2)} ${(9.4 + 17 * Math.sin(angle)).toFixed(2)}`;
+  }).join("");
+  return (
+    <svg className="ps-frame" viewBox="0 0 210 297" aria-hidden="true">
+      <rect className="ps-line" x="7" y="7" width="196" height="283" rx="1" />
+      <rect className="ps-line thin" x="9.4" y="9.4" width="191.2" height="278.2" rx=".6" />
+      {([[0, 0, 1, 1], [210, 0, -1, 1], [0, 297, 1, -1], [210, 297, -1, -1]] as const).map(([x, y, sx, sy]) => (
+        <g key={`${x}-${y}`} transform={`translate(${x} ${y}) scale(${sx} ${sy})`}>
+          <path className="ps-line thin" d="M9.4 26.4A17 17 0 0 0 26.4 9.4" />
+          <path className="ps-line thin" d="M9.4 29.4A20 20 0 0 0 29.4 9.4" />
+          <path className="ps-line thin" d={fan} />
+          <path className="ps-fill" d="M9.4 6.2L12.6 9.4L9.4 12.6L6.2 9.4Z" />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
 /**
- * A stay's poster: full-bleed A4, the venue's photo fading into the page,
- * its logo on the photo's edge, who it's for, the offer as a ticket, and
- * the code in a framed card. A numbered poster carries its number for the
- * team ("No. 017") and speaks to any guest staying nearby.
+ * A stay's poster: full-bleed A4 in the venue's voice. Onyx (or ivory) with
+ * gold foil lettering, an Art Deco frame, the venue's photo in an arched
+ * window (or a gold sunrise), its logo as a medallion, the headline, three
+ * points, the code in a framed card, and the guest offer as a ticket. A
+ * numbered poster carries its number for the team ("No. 017").
  */
-function StayPosterPage(props: { door: Door; entry: StayPoster; menu: boolean; chat: boolean; caption: string; address: string }) {
+function StayPosterPage(props: { door: Door; entry: StayPoster; words?: StayWords | null; perk: string | null; menu: boolean; chat: boolean; caption: string; address: string }) {
   const { door, entry, menu, chat } = props;
+  const words = props.words ?? {};
   const delivers = Boolean(door.delivers) && chat;
-  const points = [
+  const eyebrow = words.eyebrow ?? (entry.label ? `For guests at ${entry.label}` : "For guests staying nearby");
+  const headline = splitHeadline(words.headline ?? (menu ? "Hungry tonight?" : "Staying nearby?"));
+  const sub = words.subhead ?? (delivers ? "Order on your phone and we'll bring it to your door. Or come over and join us." : menu ? "See our menu and what's on tonight, then come over and join us." : "See what we offer, then come over and see us.");
+  const points = words.points?.length ? words.points.slice(0, 3) : [
     delivers ? "Delivered to your door" : null,
     menu ? "The full menu and what's on tonight" : "Everything we offer, with prices",
     chat ? `Ask ${door.assistant} anything, day or night` : null,
     "Or come over and join us",
   ].filter((point): point is string => Boolean(point)).slice(0, 3);
+  const call = words.call ?? (delivers ? "Scan to order" : props.caption);
+  // The stay's name moves to the foot when the venue wrote its own line above the headline.
+  const where = entry.number ? `No. ${String(entry.number).padStart(3, "0")}` : words.eyebrow && entry.label ? `For guests at ${entry.label}` : "";
   return (
     <section className={`print-stay${door.cover_url ? " with-photo" : ""}`}>
-      <div className="ps-hero" aria-hidden="true">{door.cover_url ? <img src={door.cover_url} alt="" /> : null}</div>
-      <div className="ps-body">
-        <span className={`ps-logo${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" /> : lettersOf(door.name)}</span>
-        <p className="ps-name">{door.name}</p>
-        {door.tagline ? <p className="ps-tagline">{door.tagline}</p> : null}
-        <p className="ps-eyebrow"><i aria-hidden="true" />{entry.label ? `For guests at ${entry.label}` : "For guests staying nearby"}<i aria-hidden="true" /></p>
-        <p className="ps-headline">{menu ? <>Hungry <em>tonight?</em></> : <>Staying <em>nearby?</em></>}</p>
-        <p className="ps-sub">{delivers ? "Order on your phone and we'll bring it to your door." : menu ? "See our menu and what's on tonight, then come over." : "See what we offer, then come over and see us."}</p>
-        <div className="ps-split">
-          <div className="ps-left">
-            {door.stay_perk ? <div className="ps-ticket"><span className="ps-ticket-label">Guest offer</span><span className="ps-ticket-text">{door.stay_perk}</span></div> : null}
-            <ul className="ps-points">{points.map((point) => <li key={point}>{point}</li>)}</ul>
-          </div>
-          <div className="ps-code">
-            {["tl", "tr", "bl", "br"].map((corner) => <i key={corner} className={`ps-corner ${corner}`} aria-hidden="true" />)}
-            <img className="print-qr" src={svgUri(entry.svg)} alt="" />
-            <span className="ps-call">{delivers ? "Scan to order" : props.caption}</span>
-          </div>
+      <StayFrame />
+      <p className="ps-eyebrow"><i aria-hidden="true" /><span className="ps-foil">{eyebrow}</span><i aria-hidden="true" /></p>
+      <div className="ps-arch">{door.cover_url ? <img src={door.cover_url} alt="" /> : <span className="ps-rays" aria-hidden="true" />}</div>
+      <span className={`ps-medal${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" /> : <span className="ps-foil">{lettersOf(door.name)}</span>}</span>
+      <p className="ps-name">{door.name}</p>
+      {door.tagline ? <p className="ps-tagline">{door.tagline}</p> : null}
+      <p className={`ps-headline${headline.broken ? " two" : ""}`}>{headline.lead}{headline.broken ? <br /> : null}<span className="ps-foil">{headline.accent}</span></p>
+      <p className="ps-sub">{sub}</p>
+      <div className="ps-split">
+        <div className="ps-left">
+          <ul className="ps-points">{points.map((point) => <li key={point}>{point}</li>)}</ul>
+          {props.perk ? <div className="ps-ticket"><span className="ps-ticket-label">Guest offer</span><span className="ps-ticket-text">{props.perk}</span></div> : null}
+        </div>
+        <div className="ps-code">
+          {["tl", "tr", "bl", "br"].map((corner) => <i key={corner} className={`ps-corner ${corner}`} aria-hidden="true" />)}
+          <img className="print-qr" src={svgUri(entry.svg)} alt="" />
+          <span className="ps-call">{call}</span>
         </div>
       </div>
       <div className="ps-foot">
         <span>{props.address}</span>
-        <span className="ps-no">{entry.number ? `No. ${String(entry.number).padStart(3, "0")}` : ""}</span>
+        <span className="ps-no">{where}</span>
         <span>Powered by Bila Matata</span>
       </div>
     </section>

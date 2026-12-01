@@ -6,7 +6,7 @@
 // security) and cached briefly.
 
 import { eq } from "drizzle-orm";
-import { businessSettings, cardDesigns, qrDestinations, type BusinessSettings, type CardDesign, type CardDetails, type QrDestination, type VenuePayment } from "../db/schema.ts";
+import { businessSettings, cardDesigns, qrDestinations, type BusinessSettings, type CardDesign, type CardDetails, type QrDestination, type StayPosterWords, type VenuePayment } from "../db/schema.ts";
 import { inBusiness } from "../db/tenant.ts";
 
 const CACHE_MS = Number(process.env.BUSINESS_CACHE_MS ?? "") || 30_000;
@@ -22,7 +22,7 @@ export async function getBusinessSettings(businessId: string): Promise<BusinessS
 
 export type SettingsPatch = Partial<Pick<BusinessSettings,
   | "displayName" | "assistantName" | "about" | "contactPhone" | "contactPhoneDisplay" | "websiteUrl" | "supportEmail"
-  | "allowedLinkHosts" | "allowedLinkHostSuffixes" | "defaultCurrency" | "widgetColor" | "widgetPosition" | "widgetGreeting" | "widgetWhatsapp" | "personaRole" | "brandTagline" | "menuStyle" | "logoHasName" | "titleFont" | "venuePayment" | "stayPerk" | "chatAvatar" | "frontDoor" | "qrDestination" | "cardDetails" | "industry" | "interview" | "websiteSync" | "capabilities" | "widgetSeen" | "catalogueFeed" | "orderSettings" | "customerRecognition" | "outreach">>;
+  | "allowedLinkHosts" | "allowedLinkHostSuffixes" | "defaultCurrency" | "widgetColor" | "widgetPosition" | "widgetGreeting" | "widgetWhatsapp" | "personaRole" | "brandTagline" | "menuStyle" | "logoHasName" | "titleFont" | "venuePayment" | "stayPerk" | "stayPoster" | "chatAvatar" | "frontDoor" | "qrDestination" | "cardDetails" | "industry" | "interview" | "websiteSync" | "capabilities" | "widgetSeen" | "catalogueFeed" | "orderSettings" | "customerRecognition" | "outreach">>;
 
 const TEXT_FIELDS = ["displayName", "assistantName", "about", "contactPhone", "contactPhoneDisplay", "websiteUrl", "supportEmail"] as const;
 const HOST_PATTERN = /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/;
@@ -100,6 +100,11 @@ export function validateSettingsPatch(input: Record<string, unknown>): { ok: tru
     if (perk === null || perk === "") patch.stayPerk = null;
     else if (typeof perk !== "string" || /[\u0000-\u001f<>]/.test(perk) || perk.trim().length < 2 || perk.trim().length > 100) return { ok: false, error: "stayPerk is 2 to 100 characters of plain text" };
     else patch.stayPerk = perk.trim().replace(/\s+/g, " ");
+  }
+  if ("stayPoster" in input) {
+    const checked = checkStayPoster(input.stayPoster);
+    if (!checked.ok) return { ok: false, error: checked.error };
+    patch.stayPoster = checked.value;
   }
   if ("titleFont" in input) {
     if (!["classic", "roman", "elegant", "modern"].includes(input.titleFont as string)) return { ok: false, error: "titleFont is classic, roman, elegant or modern" };
@@ -227,4 +232,38 @@ export function checkVenuePayment(input: unknown): { ok: true; value: VenuePayme
   if (account && !paybill) return { ok: false, error: "An account goes with a Paybill number." };
   if (!till && !paybill) return { ok: true, value: null };
   return { ok: true, value: { till: till || null, paybill: paybill || null, account: account || null, name: name || null } };
+}
+
+const POSTER_LIMITS = { eyebrow: 60, headline: 60, subhead: 180, call: 24 } as const;
+/** Plain words for a poster: no markup or control characters, spaces tidied, a leading bullet mark dropped. */
+const posterText = (value: unknown, limit: number): string | null | undefined => {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string" || /[\u0000-\u001f<>]/.test(value)) return undefined;
+  const text = value.replace(/^\s*[◆◇•·*\-–]+\s*/u, "").replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  return text.length <= limit ? text : undefined;
+};
+
+/** A stay poster's words, each optional; null (or nothing written) means the defaults. */
+export function checkStayPoster(input: unknown): { ok: true; value: StayPosterWords | null } | { ok: false; error: string } {
+  if (input === null) return { ok: true, value: null };
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, error: "stayPoster is { eyebrow, headline, subhead, points, call } or null" };
+  const given = input as Record<string, unknown>;
+  const value: StayPosterWords = {};
+  for (const key of ["eyebrow", "headline", "subhead", "call"] as const) {
+    const text = posterText(given[key], POSTER_LIMITS[key]);
+    if (text === undefined) return { ok: false, error: `stayPoster.${key} is plain text up to ${POSTER_LIMITS[key]} characters` };
+    if (text) value[key] = text;
+  }
+  if (given.points !== undefined && given.points !== null) {
+    if (!Array.isArray(given.points) || given.points.length > 3) return { ok: false, error: "stayPoster.points is up to 3 lines" };
+    const points: string[] = [];
+    for (const point of given.points) {
+      const text = posterText(point, 70);
+      if (text === undefined) return { ok: false, error: "each of stayPoster.points is plain text up to 70 characters" };
+      if (text) points.push(text);
+    }
+    if (points.length) value.points = points;
+  }
+  return { ok: true, value: Object.keys(value).length ? value : null };
 }

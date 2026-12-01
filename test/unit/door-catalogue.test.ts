@@ -8,6 +8,7 @@ import { DOOR_ASSETS_VERSION, DOOR_CSS, DOOR_JS, POWERED_BY, renderFrontDoor, ty
 import { scanDestination, spotParam, websiteWithChat } from "../../src/frontdoor/routes.ts";
 import { cleanSpot, spotPrompt } from "../../src/frontdoor/spot.ts";
 import { cleanPlace, cleanStay, isNumberedPoster, stayPrompt } from "../../src/frontdoor/stay.ts";
+import { checkStayPoster } from "../../src/businesses/settings.ts";
 
 const view = (over: Partial<DoorView> = {}): DoorView => ({
   businessId: "kibanda", name: "Kibanda Lounge", tagline: null, assistant: "Zaina", role: "host", color: "#0f766e",
@@ -217,6 +218,28 @@ test("a stay's poster takes the stay along, never as a table: a table code wins"
   assert.equal(cleanPlace(""), null);
   assert.equal(cleanPlace("<script>"), undefined);
   assert.equal(cleanPlace("x".repeat(61)), undefined);
+});
+
+test("a stay poster's words are the business's own, plain and short: bullet marks dropped, empty lines left to the defaults", () => {
+  const checked = checkStayPoster({
+    eyebrow: "Mombasa's signature dining & nightlife",
+    headline: "Staying in—or stepping out?",
+    subhead: "",
+    points: ["◆ Grills, seafood & cocktails delivered anywhere in town", "  ", "• Browse the live menu or ask Zaina, 24/7"],
+    call: "Scan to explore",
+  });
+  assert.deepEqual(checked, { ok: true, value: {
+    eyebrow: "Mombasa's signature dining & nightlife",
+    headline: "Staying in—or stepping out?",
+    points: ["Grills, seafood & cocktails delivered anywhere in town", "Browse the live menu or ask Zaina, 24/7"],
+    call: "Scan to explore",
+  } });
+  assert.deepEqual(checkStayPoster({ headline: "", points: [] }), { ok: true, value: null }, "nothing written: the defaults");
+  assert.deepEqual(checkStayPoster(null), { ok: true, value: null });
+  assert.equal(checkStayPoster({ headline: "<b>Free</b>" }).ok, false);
+  assert.equal(checkStayPoster({ headline: "x".repeat(61) }).ok, false);
+  assert.equal(checkStayPoster({ points: ["a", "b", "c", "d"] }).ok, false);
+  assert.equal(checkStayPoster("Staying in").ok, false);
 });
 
 test("a logo that spells the name is the heading: large, the name kept for screen readers", () => {

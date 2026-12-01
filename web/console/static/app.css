@@ -603,58 +603,75 @@ table.lines tr.total th, table.lines tr.total td { font-weight: 700; border-top:
 .print-trim.bl { bottom: -4.5mm; left: -4.5mm; border-right-width: .2mm; border-top-width: .2mm; }
 .print-trim.br { bottom: -4.5mm; right: -4.5mm; border-left-width: .2mm; border-top-width: .2mm; }
 
-/* A stay's poster: full-bleed A4 (its own page, no margin), the venue's photo fading into the page,
-   the logo on the photo's edge, the offer as a ticket, the code in a framed card. Gold reads as
-   foil through fine gradients; everything sits 14mm in from the edge, safe for the trimmer. */
+/* A stay's poster: full-bleed A4 (its own page, no margin) in the venue's voice. Onyx or ivory, gold
+   foil lettering (a gradient through the text), an Art Deco double frame with fan corners, the venue's
+   photo in an arched window (or a gold sunrise), its logo as a medallion, the code in a framed card.
+   Everything sits at least 14mm in from the edge, safe for the trimmer. */
 .print-root.stays { width: 210mm; --print-text: "Print Text", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-.print-root.stays.look-ivory { --print-surface: #fbf8f1; --print-ink: #17130d; --print-muted: #6b6253; --print-line: #e4dccb; }
-.print-root.stays.look-lounge { --print-surface: #0e0c09; --print-ink: #f6f0e4; --print-muted: #b9ad96; --print-line: #3a3226; }
-.print-stay { page: stay-poster; position: relative; width: 210mm; height: 297mm; overflow: hidden; display: flex; flex-direction: column; background: var(--print-surface); font-family: var(--print-text); color: var(--print-ink); break-inside: avoid; page-break-inside: avoid; }
+.print-root.stays.look-ivory { --print-surface: #f9f4ea; --print-ink: #16120c; --print-muted: #665c4c; --print-line: #e2d8c4; --ps-glow: #fffdf8; --ps-window: #efe6d4; }
+.print-root.stays.look-lounge { --print-surface: #0b0a08; --print-ink: #f7f1e5; --print-muted: #bdb09a; --print-line: #352d21; --ps-glow: #1f1a12; --ps-window: #15120d; }
+.print-stay { page: stay-poster; position: relative; width: 210mm; height: 297mm; overflow: hidden; display: flex; flex-direction: column; align-items: center; text-align: center;
+  padding: 16mm 18mm 0; box-sizing: border-box; font-family: var(--print-text); color: var(--print-ink); break-inside: avoid; page-break-inside: avoid;
+  background: radial-gradient(120% 62% at 50% 24%, var(--ps-glow) 0, var(--print-surface) 70%); }
 .print-stay + .print-stay { break-before: page; page-break-before: always; }
-.print-stay::after { content: ""; position: absolute; inset: 6mm; border: .25mm solid var(--print-accent); opacity: .55; border-radius: 1.5mm; pointer-events: none; }
-.ps-hero { position: relative; flex: none; height: 96mm; overflow: hidden;
-  background: radial-gradient(120% 90% at 50% 100%, var(--print-accent) 0, transparent 62%), var(--print-surface); }
-.ps-hero::before { content: ""; position: absolute; inset: 0; opacity: .22;
-  background: repeating-conic-gradient(from -90deg at 50% 100%, var(--print-accent) 0deg .7deg, transparent .7deg 6deg); }
-.ps-hero img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; display: block; }
-.ps-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 38%, var(--print-surface) 99%); }
-.print-stay.with-photo .ps-hero::before { display: none; }
-.ps-body { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; align-items: center; text-align: center; padding: 0 16mm; margin-top: -15mm; }
-.ps-logo { display: grid; place-items: center; width: 27mm; height: 27mm; border-radius: 7mm; overflow: hidden; background: #ffffff; box-shadow: 0 0 0 .7mm var(--print-surface), 0 0 0 1.05mm var(--print-accent), 0 3mm 8mm rgba(0, 0, 0, .35); }
-.ps-logo img { width: 84%; height: 84%; object-fit: contain; }
-.ps-logo.letters { background: var(--print-surface); color: var(--print-accent); font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-size: 11mm; letter-spacing: .02em; }
-.ps-name { margin-top: 4mm !important; font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: 9.5mm; line-height: 1.05; color: var(--print-ink); }
-.ps-tagline { margin-top: 1.6mm !important; font-size: 2.9mm; font-weight: 600; letter-spacing: .28em; text-transform: uppercase; color: var(--print-muted); }
-.ps-eyebrow { display: flex; align-items: center; gap: 3.5mm; margin-top: 8mm !important; font-size: 3mm; font-weight: 700; letter-spacing: .26em; text-transform: uppercase; color: var(--print-accent); }
-.ps-eyebrow i { display: block; width: 16mm; height: .3mm; background: linear-gradient(90deg, transparent, var(--print-accent)); }
-.ps-eyebrow i:last-child { background: linear-gradient(90deg, var(--print-accent), transparent); }
-.ps-headline { margin-top: 3mm !important; font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: 19mm; line-height: 1; letter-spacing: -.01em; color: var(--print-ink); text-wrap: balance; }
-.ps-headline em { font-style: normal; color: var(--print-accent); }
-.ps-sub { margin-top: 3.5mm !important; max-width: 150mm; font-size: 4.4mm; line-height: 1.45; color: var(--print-muted); text-wrap: balance; }
-.ps-split { width: 100%; margin-top: 9mm; padding-top: 8mm; display: grid; grid-template-columns: 1fr auto; gap: 9mm; align-items: center; text-align: left; position: relative; }
-.ps-split::before { content: ""; position: absolute; top: 0; left: 8%; right: 8%; height: .3mm; background: linear-gradient(90deg, transparent, var(--print-accent), transparent); }
-.ps-left { display: grid; gap: 6mm; align-content: center; }
-.ps-ticket { position: relative; display: grid; gap: 1.4mm; padding: 4.5mm 7mm; border-radius: 2.5mm; border: .35mm solid var(--print-accent);
-  background: linear-gradient(135deg, rgba(255, 255, 255, .06), rgba(255, 255, 255, 0) 60%), var(--print-surface); }
-.ps-ticket::before, .ps-ticket::after { content: ""; position: absolute; top: 50%; width: 5mm; height: 5mm; margin-top: -2.5mm; border-radius: 50%; background: var(--print-surface); border: .35mm solid var(--print-accent); }
-.ps-ticket::before { left: -2.85mm; clip-path: inset(0 0 0 50%); }
-.ps-ticket::after { right: -2.85mm; clip-path: inset(0 50% 0 0); }
-.ps-ticket-label { font-size: 2.7mm; font-weight: 700; letter-spacing: .26em; text-transform: uppercase; color: var(--print-accent); }
-.ps-ticket-text { font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: 5.6mm; line-height: 1.2; color: var(--print-ink); text-wrap: balance; }
-.ps-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 2.6mm; font-size: 3.9mm; line-height: 1.3; color: var(--print-ink); }
-.ps-points li { display: flex; align-items: center; gap: 3mm; }
-.ps-points li::before { content: ""; flex: none; width: 1.8mm; height: 1.8mm; transform: rotate(45deg); background: var(--print-accent); }
-.ps-code { position: relative; display: grid; justify-items: center; gap: 2.6mm; padding: 5mm 5mm 4mm; border-radius: 4mm; background: #ffffff; box-shadow: 0 3mm 9mm rgba(0, 0, 0, .28); }
-.ps-code .print-qr { width: 58mm; height: 58mm; }
-.ps-call { font-family: var(--print-text); font-size: 3mm; font-weight: 800; letter-spacing: .24em; text-transform: uppercase; color: #15130f; line-height: 1; }
+.ps-frame { position: absolute; inset: 0; width: 210mm; height: 297mm; pointer-events: none; }
+.ps-frame .ps-line { fill: none; stroke: var(--print-accent); stroke-width: .32; }
+.ps-frame .ps-line.thin { stroke-width: .18; opacity: .75; }
+.ps-frame .ps-fill { fill: var(--print-accent); }
+/* Gold lettering prints solid (a gradient through text leaves hairlines in a PDF): crisp, and what a print shop foil-stamps. */
+.ps-foil { color: var(--print-accent); }
+.look-lounge .ps-foil { color: var(--print-accent-hi, var(--print-accent)); }
+.ps-eyebrow { position: relative; display: flex; align-items: center; justify-content: center; gap: 3.2mm; max-width: 150mm; font-size: 2.85mm; font-weight: 700; letter-spacing: .3em; text-transform: uppercase; line-height: 1.4; }
+.ps-eyebrow i { flex: none; width: 2mm; height: 2mm; transform: rotate(45deg); background: var(--print-accent); }
+.ps-arch { position: relative; flex: none; width: 112mm; height: 78mm; margin-top: 6mm; border-radius: 56mm 56mm 1.5mm 1.5mm; overflow: hidden; background: var(--ps-window);
+  box-shadow: 0 0 0 1.1mm var(--print-surface), 0 0 0 1.42mm var(--print-accent), 0 0 0 2.9mm var(--print-surface), 0 0 0 3.08mm var(--print-accent-lo, var(--print-accent)); }
+.ps-arch img { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; display: block; }
+.with-photo .ps-arch::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 52%, rgba(0, 0, 0, .5) 100%); }
+.ps-rays { position: absolute; inset: 0;
+  background: radial-gradient(circle at 50% 100%, var(--print-accent-hi, var(--print-accent)) 0, var(--print-accent) 9%, transparent 46%),
+    repeating-conic-gradient(from -90deg at 50% 100%, var(--print-accent) 0deg .9deg, transparent .9deg 7.5deg), var(--ps-window); opacity: .9; }
+.ps-medal { position: relative; z-index: 1; display: grid; place-items: center; flex: none; width: 24mm; height: 24mm; margin-top: -12mm; border-radius: 50%; overflow: hidden; background: #ffffff;
+  box-shadow: 0 0 0 .9mm var(--print-surface), 0 0 0 1.25mm var(--print-accent), 0 2.5mm 7mm rgba(0, 0, 0, .4); }
+.ps-medal img { width: 76%; height: 76%; object-fit: contain; }
+.ps-medal.letters { background: var(--print-surface); font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: 9.5mm; letter-spacing: .02em; }
+.ps-name { margin-top: 3.4mm !important; font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: 8.6mm; line-height: 1.05; color: var(--print-ink); }
+.ps-tagline { margin-top: 1.5mm !important; font-size: 2.7mm; font-weight: 600; letter-spacing: .3em; text-transform: uppercase; color: var(--print-muted); }
+.ps-headline { margin-top: 6mm !important; max-width: 176mm; font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: 17mm; line-height: 1.02; letter-spacing: -.012em; color: var(--print-ink); text-wrap: balance; }
+.ps-headline.two { font-size: 14.2mm; line-height: 1.06; }
+.ps-sub { margin-top: 3.6mm !important; max-width: 146mm; font-size: 4.05mm; line-height: 1.5; color: var(--print-muted); text-wrap: balance; }
+.ps-split { width: 100%; margin-top: 7mm; padding-top: 7mm; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 9mm; align-items: center; text-align: left; position: relative; }
+.ps-split::before { content: ""; position: absolute; top: 0; left: 6%; right: 6%; height: .3mm; background: linear-gradient(90deg, transparent, var(--print-accent), transparent); }
+.ps-left { display: grid; gap: 6mm; align-content: center; min-width: 0; }
+.ps-points { list-style: none; margin: 0; padding: 0; display: grid; gap: 3.4mm; font-size: 3.75mm; line-height: 1.35; color: var(--print-ink); }
+.ps-points li { display: grid; grid-template-columns: 2mm minmax(0, 1fr); gap: 3.2mm; align-items: baseline; }
+.ps-points li::before { content: ""; width: 1.9mm; height: 1.9mm; transform: translateY(-.35mm) rotate(45deg); background: var(--print-foil, var(--print-accent)); }
+.ps-ticket { position: relative; display: grid; gap: 1.3mm; padding: 4mm 6.5mm; border-radius: 2.2mm; border: .3mm solid var(--print-accent); background: var(--print-surface); }
+.ps-ticket::before, .ps-ticket::after { content: ""; position: absolute; top: 50%; width: 4.6mm; height: 4.6mm; margin-top: -2.3mm; border-radius: 50%; background: var(--print-surface); border: .3mm solid var(--print-accent); }
+.ps-ticket::before { left: -2.6mm; clip-path: inset(0 0 0 50%); }
+.ps-ticket::after { right: -2.6mm; clip-path: inset(0 50% 0 0); }
+.ps-ticket-label { font-size: 2.5mm; font-weight: 700; letter-spacing: .28em; text-transform: uppercase; color: var(--print-accent); }
+.ps-ticket-text { font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: 5mm; line-height: 1.2; color: var(--print-ink); text-wrap: balance; }
+.ps-code { position: relative; display: grid; justify-items: center; gap: 2.6mm; padding: 4.5mm 4.5mm 3.8mm; border-radius: 3.5mm; background: #ffffff; box-shadow: 0 3mm 9mm rgba(0, 0, 0, .3); }
+.ps-code .print-qr { width: 54mm; height: 54mm; }
+.ps-call { font-family: var(--print-text); font-size: 2.9mm; font-weight: 800; letter-spacing: .26em; text-transform: uppercase; color: #15130f; line-height: 1; }
 .ps-corner { position: absolute; width: 6mm; height: 6mm; border: 0 solid var(--print-accent); }
-.ps-corner.tl { top: -2.5mm; left: -2.5mm; border-top-width: .6mm; border-left-width: .6mm; border-top-left-radius: 2mm; }
-.ps-corner.tr { top: -2.5mm; right: -2.5mm; border-top-width: .6mm; border-right-width: .6mm; border-top-right-radius: 2mm; }
-.ps-corner.bl { bottom: -2.5mm; left: -2.5mm; border-bottom-width: .6mm; border-left-width: .6mm; border-bottom-left-radius: 2mm; }
-.ps-corner.br { bottom: -2.5mm; right: -2.5mm; border-bottom-width: .6mm; border-right-width: .6mm; border-bottom-right-radius: 2mm; }
-.ps-foot { position: relative; z-index: 1; flex: none; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 4mm; margin: 0 16mm; padding: 4mm 0 11mm; border-top: .25mm solid var(--print-line); font-size: 2.7mm; letter-spacing: .04em; color: var(--print-muted); }
+.ps-corner.tl { top: -2.4mm; left: -2.4mm; border-top-width: .55mm; border-left-width: .55mm; border-top-left-radius: 2mm; }
+.ps-corner.tr { top: -2.4mm; right: -2.4mm; border-top-width: .55mm; border-right-width: .55mm; border-top-right-radius: 2mm; }
+.ps-corner.bl { bottom: -2.4mm; left: -2.4mm; border-bottom-width: .55mm; border-left-width: .55mm; border-bottom-left-radius: 2mm; }
+.ps-corner.br { bottom: -2.4mm; right: -2.4mm; border-bottom-width: .55mm; border-right-width: .55mm; border-bottom-right-radius: 2mm; }
+.ps-foot { position: relative; z-index: 1; flex: none; width: calc(100% - 28mm); margin-top: auto; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 4mm; padding: 3.6mm 0 14mm; border-top: .22mm solid var(--print-line); font-size: 2.55mm; letter-spacing: .05em; color: var(--print-muted); text-align: left; }
 .ps-foot > :last-child { text-align: right; }
-.ps-no { font-weight: 700; letter-spacing: .18em; color: var(--print-accent); }
+.ps-no { font-weight: 700; letter-spacing: .18em; color: var(--print-accent); text-align: center; }
+/* The live preview beside the form: the same page, scaled to fit. */
+.stays-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
+.stays-main { min-width: 0; }
+.stay-preview-wrap { margin: 18px 0 0; position: sticky; top: 76px; display: grid; gap: 8px; }
+.stay-preview { position: relative; width: 300px; max-width: 100%; aspect-ratio: 210 / 297; overflow: hidden; border-radius: 8px; background: #0b0a08; box-shadow: 0 22px 44px -26px rgba(0, 0, 0, .7); }
+.stay-preview .print-root { position: absolute; left: 0; top: 0; transform-origin: 0 0; transform: scale(.378); }
+@media (max-width: 900px) { .stays-layout { grid-template-columns: minmax(0, 1fr); } .stay-preview-wrap { position: static; justify-items: center; } }
+.poster-words { border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 14px; }
+.poster-words summary { cursor: pointer; font-weight: 600; }
+.poster-words[open] summary { margin-bottom: 8px; }
 .stays-heading { margin: 20px 0 2px; font-size: 15px; }
 .print-numbered > .segmented { justify-self: start; }
 .place-poster { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
