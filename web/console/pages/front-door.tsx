@@ -185,6 +185,8 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
       await loadPrintFont(door?.print);
       await new Promise((resolve) => setTimeout(resolve, 120));
       await Promise.all(Array.from(document.querySelectorAll<HTMLImageElement>(".print-root img")).map((image) => image.decode().catch(() => undefined)));
+      // Every logo on its own ground before the print window opens (its load may have come first).
+      document.querySelectorAll<HTMLImageElement>(".print-root .ps-logo img").forEach(seatLogo);
       fitPoster();
       if (!cancelled) window.print();
     })();
@@ -776,6 +778,45 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
 }
 
 /**
+ * Seats a venue's logo in its tile with no edge showing: the tile takes the
+ * logo's own ground (the colour at its corners), so a dark square logo sits
+ * as one piece inside the ring. A logo with a clear ground gets white
+ * behind dark lettering, or the page's own ground behind light lettering.
+ */
+function seatLogo(image: HTMLImageElement): void {
+  const tile = image.parentElement;
+  if (!tile) return;
+  try {
+    const size = 24;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = size;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) return;
+    context.drawImage(image, 0, 0, size, size);
+    const data = context.getImageData(0, 0, size, size).data;
+    const pixel = (x: number, y: number) => Array.from(data.slice((y * size + x) * 4, (y * size + x) * 4 + 4));
+    const corners = [pixel(0, 0), pixel(size - 1, 0), pixel(0, size - 1), pixel(size - 1, size - 1)];
+    let ground: string;
+    if (corners.every((corner) => corner[3] > 230)) {
+      ground = toHex([0, 1, 2].map((channel) => corners.reduce((sum, corner) => sum + corner[channel], 0) / corners.length));
+    } else {
+      let light = 0;
+      let inked = 0;
+      for (let at = 0; at < data.length; at += 4) {
+        if (data[at + 3] < 128) continue;
+        inked += 1;
+        if (luminance([data[at], data[at + 1], data[at + 2]]) > 0.45) light += 1;
+      }
+      const page = getComputedStyle(tile).getPropertyValue("--print-surface").trim() || "#111111";
+      ground = inked && light / inked > 0.5 ? page : "#ffffff";
+    }
+    tile.style.setProperty("--ps-logo-ground", ground);
+  } catch {
+    // A logo that can't be read keeps a white tile.
+  }
+}
+
+/**
  * A stay's poster: full-bleed A4, a clean editorial layout in the venue's
  * voice. Matte charcoal (or ivory), one gold hairline frame; a compact
  * centred header (the line above, the logo or a monogram, the name and
@@ -808,7 +849,7 @@ function StayPosterPage(props: { door: Door; entry: StayPoster; words?: StayWord
     <section className="print-stay">
       <header className="ps-head">
         <p className="ps-eyebrow">{eyebrow}</p>
-        <span className={`ps-logo${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" /> : lettersOf(door.name)}</span>
+        <span className={`ps-logo${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" onLoad={(event) => seatLogo(event.currentTarget)} /> : lettersOf(door.name)}</span>
         <p className="ps-name">{door.name}</p>
         {door.tagline ? <p className="ps-tagline">{door.tagline}</p> : null}
         <i className="ps-rule" aria-hidden="true" />

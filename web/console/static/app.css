@@ -615,7 +615,9 @@ table.lines tr.total th, table.lines tr.total td { font-weight: 700; border-top:
 .print-stay::before { content: ""; position: absolute; inset: 9mm; border: 1px solid var(--print-accent); border-radius: 1.5mm; opacity: .5; pointer-events: none; }
 .ps-head { display: flex; flex-direction: column; align-items: center; flex: none; }
 .ps-eyebrow { font-size: 11px; font-weight: 600; letter-spacing: .32em; text-transform: uppercase; line-height: 1.5; color: var(--print-accent); max-width: 150mm; }
-.ps-logo { display: grid; place-items: center; flex: none; width: calc(19mm * var(--ps-fit, 1)); height: calc(19mm * var(--ps-fit, 1)); margin-top: calc(7mm * var(--ps-fit, 1)); border-radius: 3mm; overflow: hidden; background: #ffffff; box-shadow: 0 0 0 1px var(--print-accent); }
+/* The logo sits on its own ground (read from the logo, so no edge shows), inside a hairline ring in the brand colour. */
+.ps-logo { display: grid; place-items: center; flex: none; width: calc(19mm * var(--ps-fit, 1)); height: calc(19mm * var(--ps-fit, 1)); margin-top: calc(7mm * var(--ps-fit, 1)); border-radius: 3mm; overflow: hidden; background: var(--ps-logo-ground, #ffffff);
+  box-shadow: 0 0 0 1.4mm var(--print-surface), 0 0 0 calc(1.4mm + 1px) var(--print-accent); }
 .ps-logo img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .ps-logo.letters { border-radius: 50%; background: transparent; box-shadow: none; border: 1px solid var(--print-accent); color: var(--print-accent); font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: calc(7.5mm * var(--ps-fit, 1)); letter-spacing: .04em; }
 .ps-name { margin-top: calc(4.5mm * var(--ps-fit, 1)) !important; font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: calc(8mm * var(--ps-fit, 1)); line-height: 1.05; color: var(--print-ink); }
