@@ -584,7 +584,16 @@ function fitPoster(root = ".print-root:not(.preview)"): void {
     if (!qr) continue;
     // A stay's poster starts from its own size (its code sits beside the points) and stays large enough for across a room.
     const stay = poster.classList.contains("print-stay");
-    if (stay) qr.style.width = qr.style.height = "";
+    if (stay) {
+      qr.style.width = qr.style.height = "";
+      // Long words take smaller type, a step at a time, never below 76%: the page never overflows or overlaps.
+      let fit = 1;
+      poster.style.setProperty("--ps-fit", "1");
+      while (poster.scrollHeight > poster.clientHeight + 1 && fit > 0.77) {
+        fit = Math.round((fit - 0.04) * 100) / 100;
+        poster.style.setProperty("--ps-fit", String(fit));
+      }
+    }
     let size = stay ? Math.round(qr.offsetWidth * 25.4 / 96) : 100;
     const least = stay ? 46 : 64;
     while (poster.scrollHeight > poster.clientHeight + 1 && size > least) {
@@ -779,19 +788,22 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
 function StayPosterPage(props: { door: Door; entry: StayPoster; words?: StayWords | null; perk: string | null; menu: boolean; chat: boolean; caption: string; address: string }) {
   const { door, entry, menu, chat } = props;
   const words = props.words ?? {};
+  // What the venue wrote, tidied; a line left empty (even while it's being edited) takes ours.
+  const said = (value?: string) => value?.replace(/^\s*[◆◇•·*\-–]+\s*/u, "").replace(/\s+/g, " ").trim() || undefined;
   const delivers = Boolean(door.delivers) && chat;
-  const eyebrow = words.eyebrow ?? (entry.label ? `For guests at ${entry.label}` : "For guests staying nearby");
-  const headline = splitHeadline(words.headline ?? (menu ? "Hungry tonight?" : "Staying nearby?"));
-  const sub = words.subhead ?? (delivers ? "Order on your phone and we'll bring it to your door. Or come over and join us." : menu ? "See our menu and what's on tonight, then come over and join us." : "See what we offer, then come over and see us.");
-  const points = words.points?.length ? words.points.slice(0, 3) : [
+  const eyebrow = said(words.eyebrow) ?? (entry.label ? `For guests at ${entry.label}` : "For guests staying nearby");
+  const headline = splitHeadline(said(words.headline) ?? (menu ? "Hungry tonight?" : "Staying nearby?"));
+  const sub = said(words.subhead) ?? (delivers ? "Order on your phone and we'll bring it to your door. Or come over and join us." : menu ? "See our menu and what's on tonight, then come over and join us." : "See what we offer, then come over and see us.");
+  const own = (words.points ?? []).map((point) => said(point)).filter((point): point is string => Boolean(point));
+  const points = own.length ? own.slice(0, 3) : [
     delivers ? "Delivered to your door" : null,
     menu ? "The full menu and what's on tonight" : "Everything we offer, with prices",
     chat ? `Ask ${door.assistant} anything, day or night` : null,
     "Or come over and join us",
   ].filter((point): point is string => Boolean(point)).slice(0, 3);
-  const call = words.call ?? (delivers ? "Scan to order" : props.caption);
+  const call = said(words.call) ?? (delivers ? "Scan to order" : props.caption);
   // The stay's name moves to the foot when the venue wrote its own line above the headline.
-  const where = entry.number ? posterMark(entry.number, words.marker, door.name) : words.eyebrow && entry.label ? `For guests at ${entry.label}` : "";
+  const where = entry.number ? posterMark(entry.number, words.marker, door.name) : said(words.eyebrow) && entry.label ? `For guests at ${entry.label}` : "";
   return (
     <section className="print-stay">
       <header className="ps-head">
@@ -807,7 +819,7 @@ function StayPosterPage(props: { door: Door; entry: StayPoster; words?: StayWord
       </div>
       <div className={`ps-split${props.perk ? "" : " no-offer"}`}>
         <div className="ps-left">
-          <ul className="ps-points">{points.map((point) => <li key={point}>{point}</li>)}</ul>
+          <ul className="ps-points">{points.map((point, index) => <li key={index}>{point}</li>)}</ul>
           {props.perk ? <div className="ps-offer"><span className="ps-offer-label">Guest offer</span><span className="ps-offer-text">{props.perk}</span></div> : null}
         </div>
         <div className="ps-code">
