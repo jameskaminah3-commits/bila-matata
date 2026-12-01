@@ -122,7 +122,7 @@ function footer(): string {
       </div>
     </nav>
   </div>
-  <div class="wrap"><div class="footer-base"><p>Serving businesses across Kenya and globally · WhatsApp/Call: <a href="${wa}" rel="noopener" class="nowrap">${esc(STUDIO.phoneDisplay)}</a> · Email: <a href="mailto:${esc(STUDIO.email)}">${esc(STUDIO.email)}</a></p><p>© ${new Date().getFullYear()} ${esc(STUDIO.name)}. Built in Kenya.</p></div></div>
+  <div class="wrap"><div class="footer-base"><p>Bila Matata is a product operated by Apwanico Technologies · Serving businesses across Kenya and globally · WhatsApp/Call: <a href="${wa}" rel="noopener" class="nowrap">${esc(STUDIO.phoneDisplay)}</a> · Email: <a href="mailto:${esc(STUDIO.email)}">${esc(STUDIO.email)}</a></p><p>© ${new Date().getFullYear()} ${esc(STUDIO.name)}. Built in Kenya.</p></div></div>
 </footer>`;
 }
 
@@ -419,7 +419,7 @@ ${ZAINA_EMBED}
 // ── Terms ────────────────────────────────────────────────────────────────
 
 /** The day the terms were last changed, as the page shows it. */
-export const TERMS_UPDATED = "13 November 2026";
+export const TERMS_UPDATED = "1 December 2026";
 
 export function renderTerms(page: SitePage): string {
   const mail = `<a href="mailto:${esc(STUDIO.email)}">${esc(STUDIO.email)}</a>`;
@@ -435,6 +435,7 @@ ${header("terms")}
   <div class="wrap">
     <h1>Terms of Service and Privacy</h1>
     <p class="updated">Last updated: ${esc(TERMS_UPDATED)}</p>
+    <p class="operator"><strong>Bila Matata (bilamatata.com) and Zaina AI are digital products owned and operated by Apwanico Technologies, a registered business entity in Kenya. All subscriptions, invoices, and agreements issued under Bila Matata are contracted through Apwanico Technologies.</strong></p>
     <p>These terms apply when you use bilamatata.com, buy a service from ${esc(STUDIO.name)} ("we", "us"), or subscribe to Zaina AI. ${esc(STUDIO.name)} is an AI, software development, data analysis and research studio based in ${esc(STUDIO.city)}. A written quote or agreement we both accept adds to these terms and, where the two differ, the quote or agreement applies.</p>
 
     <nav class="toc" aria-label="On this page">

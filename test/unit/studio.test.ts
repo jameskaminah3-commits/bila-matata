@@ -147,7 +147,7 @@ test("the home page carries the agreed offer: headline, navigation, both plans, 
   assert.deepEqual(services.map((card) => /href="(\/start\?service=[a-z]+)">Book a free consultation/.exec(card)?.[1]), ["/start?service=software", "/start?service=automation", "/start?service=data", "/start?service=research"]);
   assert.match(html, /href="\/start\?service=zaina_starter">Get Starter for my business/);
   assert.match(html, /href="\/start\?service=zaina_full">Get Full for my business/);
-  assert.match(words, /Serving businesses across Kenya and globally · WhatsApp\/Call: \+254 707 255 598 · Email: hello@bilamatata\.com/);
+  assert.match(words, /Bila Matata is a product operated by Apwanico Technologies · Serving businesses across Kenya and globally · WhatsApp\/Call: \+254 707 255 598 · Email: hello@bilamatata\.com/);
   assert.match(html, /<a href="\/terms">/);
 
   // The studio's own Zaina, embedded the way a client embeds theirs, and nothing inline that a strict policy would block.
@@ -233,6 +233,9 @@ test("the home page promises nothing it can't show: no invented numbers, reviews
 
 test("the terms cover projects (50% to start, balance on delivery), Zaina's monthly plans, refunds and Kenya's data law", () => {
   const words = text(renderTerms(PAGE));
+  // Who stands behind it, first on the page.
+  assert.match(words, /Bila Matata \(bilamatata\.com\) and Zaina AI are digital products owned and operated by Apwanico Technologies, a registered business entity in Kenya\. All subscriptions, invoices, and agreements issued under Bila Matata are contracted through Apwanico Technologies\./);
+  assert.ok(words.indexOf("Apwanico Technologies") < words.indexOf("These terms apply"), "before the terms themselves");
   assert.match(words, /We start work once a deposit of 50% of the quoted price is paid\./);
   assert.match(words, /The remaining 50% is due on delivery/);
   assert.match(words, /The monthly fee is billed in advance for each month\./);
