@@ -640,3 +640,69 @@ test("the widget script loads on any website; the console is served with a stric
   const other = await fetch(`${platform.base}/v1/chat`, { method: "OPTIONS", headers: { origin: "https://evil.example", "access-control-request-method": "POST" } });
   assert.equal(other.headers.get("access-control-allow-origin"), null);
 });
+
+test("a stay poster that opens WhatsApp: the guest orders on WhatsApp, and the chat and order count for that poster, by its printed mark", async () => {
+  const b64 = (value: unknown) => Buffer.from(typeof value === "string" ? value : JSON.stringify(value)).toString("base64");
+  const staff = (method: string, route: string, body?: unknown) => api(method, `/v1/staff/businesses/acme${route}`, body, ownerToken);
+  // Acme's number back on WhatsApp (an earlier test disconnected it), taking orders (the Full tier), delivering
+  // to Nyali, sending scans to its WhatsApp, and marking posters in Roman numerals.
+  const reconnected = await api("PUT", "/v1/staff/businesses/acme/whatsapp", { phone_number_id: ACME_NUMBER_ID, waba_id: ACME_WABA_ID, access_token: ACCESS_TOKEN }, opsToken);
+  assert.equal(reconnected.status, 200, JSON.stringify(reconnected.body));
+  assert.equal((await api("PATCH", "/v1/platform/businesses/acme", { tier: "full" }, opsToken)).status, 200);
+  assert.equal((await staff("PUT", "/capabilities", { enabled: ["orders"] })).status, 200);
+  const item = await staff("POST", "/price-list", { section: "Food", name: "Chicken pilau", price: "450" });
+  assert.equal(item.status, 201, JSON.stringify(item.body));
+  assert.equal((await staff("PUT", "/order-settings", { delivery: true, zones: [{ name: "Nyali", fee: 200 }], collection: false, pay_on_delivery: true })).status, 200);
+  assert.equal((await staff("PATCH", "/settings", { qrDestination: "whatsapp", stayPoster: { marker: "roman" } })).status, 200);
+
+  // A guest scans poster No. VII: counted, then WhatsApp opens with the poster's reference in the message.
+  const scan = await fetch(`${platform.base}/q/acme?stay=Poster+7`, { headers: { "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X)" }, redirect: "manual" });
+  assert.equal(scan.status, 302);
+  const opened = new URL(scan.headers.get("location")!);
+  assert.equal(opened.origin, "https://wa.me");
+  const hello = opened.searchParams.get("text")!;
+  assert.match(hello, /^Hi .+! I saw your poster where I'm staying\. \(Ref: Poster 7\)$/);
+
+  const guest = nextCustomer();
+  await webhook(text(guest, hello, "Amina Hassan").payload);
+  await eventually(() => repliesTo(guest).length > 0, "Zaina answered the guest");
+  assert.equal((await chatOf(guest)).stay, "Poster 7", "the WhatsApp chat counts for poster 7");
+  const ask = async (message: string) => {
+    const before = repliesTo(guest).length;
+    await webhook(text(guest, message, "Amina Hassan").payload);
+    return eventually(() => repliesTo(guest).length > before && repliesTo(guest).at(-1)!, `Zaina answered: ${message.slice(0, 30)}`);
+  };
+  assert.equal(await ask(`TEST:has64 ${b64("which one isn't recorded")}`), "yes", "Zaina knows a stay's guest is ordering, and asks where they're staying");
+  await ask("Two chicken pilau please, delivered. I'm Amina.");
+  // Zaina places it with the guest's WhatsApp number (never asked for) and the address they give.
+  const placed = JSON.parse((await ask(`TEST:raw64 place_order ${b64({ items: [{ id: item.body.id ?? item.body.item?.id, quantity: 2 }], name: "Amina", phone: `+${guest}`, fulfilment: "delivery", delivery_area: "Nyali", address: "Coral Villas, unit 3", pay_on_delivery: true })}`)).replace(/^System said: /, ""));
+  assert.equal(placed.ok, true, JSON.stringify(placed));
+  assert.equal(placed.total, "KSh 1,100", "two pilau and the Nyali delivery fee");
+  const chat = await chatOf(guest);
+  const [order] = (await platform.db.query("select id, stay, fulfilment, address, status, customer_phone from orders where business_id = 'acme' and session_id = $1", [chat.id])).rows;
+  assert.equal(order.stay, "Poster 7");
+  assert.equal(order.fulfilment, "delivery");
+  assert.match(order.customer_phone, new RegExp(guest.slice(-9)));
+
+  // The team sees it as the poster shows it, and the dashboard counts the scan, the chat and the order.
+  const listed = (await staff("GET", "/orders?filter=all")).body.orders.find((entry: { id: string }) => entry.id === order.id);
+  assert.equal(listed.stay_label, "No. VII");
+  assert.deepEqual((await staff("GET", "/front-door")).body.stays.find((row: { stay: string }) => row.stay === "Poster 7"), { stay: "Poster 7", place: null, scans: 1, chats: 1, orders: 1 });
+  // Once the team notes where it went up, the order says the place.
+  assert.equal((await staff("PUT", "/front-door/stays", { stay: "Poster 7", place: "Coral Villas" })).status, 200);
+  assert.equal((await staff("GET", "/orders?filter=all")).body.orders.find((entry: { id: string }) => entry.id === order.id).stay_label, "Coral Villas");
+
+  // The order's progress reaches the guest on WhatsApp.
+  const before = repliesTo(guest).length;
+  const moved = await staff("POST", `/orders/${order.id}/status`, { to: "out_for_delivery" });
+  assert.equal(moved.status, 200, JSON.stringify(moved.body));
+  const update = await eventually(() => repliesTo(guest).length > before && repliesTo(guest).at(-1)!, "the guest heard the order is on its way");
+  assert.match(update, /on its way|njiani/i);
+
+  // A reference typed for a poster nobody scanned counts for nothing.
+  const stranger = nextCustomer();
+  await webhook(text(stranger, "Hi! (Ref: Poster 99)", "Kevin").payload);
+  await eventually(() => repliesTo(stranger).length > 0, "Zaina answered");
+  assert.equal((await chatOf(stranger)).stay, null);
+});
+

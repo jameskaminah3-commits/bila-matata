@@ -5,6 +5,7 @@
 // waiting when the 24-hour window has closed) and by email when they gave
 // one. And telling the team what needs them. Never throws.
 
+import { stayLabeller } from "../frontdoor/stay.ts";
 import { holdUntil, sendCustomerEmail } from "../booking/notices.ts";
 import { formatMoney } from "../booking/money.ts";
 import { getBusinessSettings } from "../businesses/settings.ts";
@@ -110,8 +111,10 @@ export async function tellOrderCustomer(business: Business, order: Order, notice
 }
 
 /** Tells the team what needs them, or what's worth knowing. */
-export function tellOrderTeam(business: Business, order: Order, what: "request" | "new" | "paid" | "code" | "conflict", extra = ""): Promise<void> {
-  const summary = `${orderSummary(order)}${extra ? `. ${extra}` : ""}`.slice(0, 400);
+export async function tellOrderTeam(business: Business, order: Order, what: "request" | "new" | "paid" | "code" | "conflict", extra = ""): Promise<void> {
+  // A stay guest's order says which poster (or stay) it came from, as the team knows it.
+  const stay = order.stay ? await stayLabelFor(business, order.stay).catch(() => order.stay) : null;
+  const summary = `${orderSummary(order)}${stay ? ` · stay guest (${stay})` : ""}${extra ? `. ${extra}` : ""}`.slice(0, 400);
   return alertTeam(business, { kind: "order", what, orderId: order.id, sessionId: order.sessionId, summary }).catch((error) => console.error(`[orders] alerting the team about ${order.reference} failed:`, error));
 }
 
@@ -124,4 +127,9 @@ export async function afterOrderSettlement(business: Business, settled: OrderSet
   } else if (settled.confirmed) {
     await Promise.all([tellOrderCustomer(business, settled.order, "paid"), tellOrderTeam(business, settled.order, "paid", paid)]);
   }
+}
+
+async function stayLabelFor(business: Business, stay: string): Promise<string> {
+  const settings = await getBusinessSettings(business.id);
+  return (await stayLabeller(business.id, settings?.displayName ?? business.name, settings?.stayPoster?.marker))(stay);
 }

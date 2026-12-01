@@ -258,7 +258,13 @@ cancellation before going live.
   No stay names needed (the default, **Numbered, no names needed**): up to
   200 posters, each with its own code and only a small mark for the team,
   No. 017, No. XVII or TG-017 (the business's initials), never a place; the
-  accent is the business's own colour. Each with its own code
+  accent is the business's own colour. Orders, the stays table and the
+  team's new-order alert show the same mark ("Stay guest · No. XVII"), or
+  the place once it's noted. When scans go to WhatsApp, the first message
+  carries the poster's reference ("(Ref: Poster 17)"), so the WhatsApp chat
+  and its orders count for that poster too (only a poster whose code was
+  really scanned). Ordering, on WhatsApp as on the page, needs the Full
+  tier. Each with its own code
   (`?stay=Poster+17`), speaking to any guest staying nearby. When one goes
   up, note it under *Note where a numbered poster went up* ("17 is at
   Bahari Guest House"): its scans count from day one, Zaina asks a guest

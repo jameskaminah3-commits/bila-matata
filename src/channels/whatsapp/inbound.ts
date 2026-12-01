@@ -16,6 +16,7 @@
 // Photos, voice notes and documents are kept for the team by WhatsApp's
 // media id; Zaina reads only text, and says so when that's all she got.
 
+import { stayFromMessage } from "../../frontdoor/stay.ts";
 import { businessById } from "../../businesses/registry.ts";
 import { getBusinessSettings } from "../../businesses/settings.ts";
 import { appendEvent } from "../../conversations/store.ts";
@@ -108,6 +109,8 @@ async function acceptMessage(ctx: WhatsappContext, business: Business, message: 
     return String(rows[0].id);
   }, business.id);
   if (!inboundId) return null;
+  // A stay poster's reference ("(Ref: Poster 17)"): the chat and its orders count for that poster.
+  if (message.text) await stayFromMessage(business.id, sessionId, message.text).catch((error) => console.error("[whatsapp] reading a poster reference failed:", error));
   // STOP, START, or a rating after a feedback request: answered here, not by Zaina.
   if (await takeOutreachReply(business, sessionId, message, inboundId)) return null;
   return sessionId;

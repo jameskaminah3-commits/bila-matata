@@ -20,7 +20,7 @@
 // The name arrives in a link anyone can edit, so only a short, plain label
 // is accepted, by the same rule as a spot.
 
-import type { Business } from "../db/schema.ts";
+import type { Business, PosterMarker } from "../db/schema.ts";
 import { inBusiness } from "../db/tenant.ts";
 import { addExtras } from "../engine/extras.ts";
 import { getBusinessSettings } from "../businesses/settings.ts";
@@ -38,6 +38,56 @@ export function cleanPlace(value: unknown): string | null | undefined {
   if (typeof value !== "string" || /[\u0000-\u001f<>]/.test(value)) return undefined;
   const place = value.replace(/\s+/g, " ").trim();
   return place.length >= 2 && place.length <= 60 ? place : undefined;
+}
+
+/** A business's initials, as its monogram shows them: "Tapas Gold" → "TG". */
+export function initialsOf(name: string): string {
+  const words = name.replace(/[^\p{L}\p{N}\s]/gu, " ").split(/\s+/).filter(Boolean);
+  return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] ?? "?").slice(0, 2)).toUpperCase();
+}
+
+const roman = (value: number): string => {
+  let rest = value;
+  let out = "";
+  for (const [size, letters] of [[1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"], [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]] as const) {
+    while (rest >= size) { out += letters; rest -= size; }
+  }
+  return out;
+};
+
+/** A numbered poster's mark, as printed at its foot (the dashboard draws it the same way): "No. 017", "No. XVII" (up to 3999) or "TG-017". */
+export function posterMark(number: number, marker: PosterMarker | undefined, name: string): string {
+  const padded = String(number).padStart(3, "0");
+  if (marker === "roman" && number <= 3999) return `No. ${roman(number)}`;
+  if (marker === "initials") return `${initialsOf(name)}-${padded}`;
+  return `No. ${padded}`;
+}
+
+/** What the team calls each stay's code: the place they noted, the numbered poster's mark, or the stay's own name. */
+export async function stayLabeller(businessId: string, name: string, marker: PosterMarker | undefined): Promise<(stay: string) => string> {
+  const places = await stayPlaces(businessId);
+  return (stay) => places.get(stay) ?? (isNumberedPoster(stay) ? posterMark(Number(stay.slice(7)), marker, name) : stay);
+}
+
+/**
+ * A poster whose code opens WhatsApp starts the message with a reference,
+ * "(Ref: Poster 17)", so the WhatsApp chat (and its orders) count for that
+ * poster too. Only a poster whose code was really scanned counts (the scan
+ * is counted before WhatsApp opens), so a typed reference can't invent
+ * one; a table code later, or a chat already at a table, keeps the table.
+ */
+export const stayReference = (stay: string) => `(Ref: ${stay})`;
+const REFERENCE = /\(Ref: ([^()\n]{1,40})\)/i;
+
+export async function stayFromMessage(businessId: string, sessionId: string, text: string | null | undefined): Promise<void> {
+  const found = text ? REFERENCE.exec(text) : null;
+  const stay = found ? cleanStay(found[1]) : null;
+  if (!stay) return;
+  await inBusiness((_db, client) => client.query(
+    `update chat_sessions set stay = $3
+     where business_id = $1 and id = $2 and spot is null and stay is distinct from $3
+       and exists (select 1 from front_door_stays where business_id = $1 and stay = $3)`,
+    [businessId, sessionId, stay]), businessId);
 }
 
 /** Notes (or clears) where a stay's poster went up. */
