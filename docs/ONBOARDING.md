@@ -246,9 +246,9 @@ cancellation before going live.
   houses and apartments near a restaurant or bar. Type the stays, one per
   line, and an optional guest offer in the business's own words ("A free
   welcome shot with your first order"). Each stay gets its own A4 page and
-  code (`/q/<id>?stay=Nyali+Sunset`): their cover photo, "Hungry tonight?",
-  "delivers to your door here at …" (once delivery areas are set), the
-  offer, and the code. A stay's guest is offered delivery there (area,
+  code (`/q/<id>?stay=Nyali+Sunset`), in a clean editorial layout (matte
+  charcoal and gold by default, or ivory): their logo, name and tagline,
+  the headline, the points, the offer, and the code. A stay's guest is offered delivery there (area,
   address and fee as usual) or to come over, never a table; Zaina knows the
   offer. Orders show "Stay guest · Nyali Sunset", and the page's "Which
   stays bring you guests" table counts each stay's scans, chats and orders

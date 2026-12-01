@@ -24,6 +24,8 @@ const MAX_STAYS = 50;
 const MAX_STAY_POSTERS = 200;
 /** A poster printed before anyone knew which stay it would go to. */
 const isNumberedPoster = (stay: string) => /^Poster \d{1,4}$/.test(stay);
+/** A stay poster's gold, whatever the venue's colour (its logo carries the brand): #C9A227 on charcoal, deepened on ivory. */
+const STAY_GOLD = "#C9A227";
 /** A stay poster's words, each optional: the line above the headline, the headline, the line under it, up to three points, the call under the code. */
 export type StayWords = { eyebrow?: string; headline?: string; subhead?: string; points?: string[]; call?: string };
 /** One stay's poster: its code, and what it says. A numbered poster has no stay name yet, only its number. */
@@ -160,6 +162,8 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
   if (!door) return <ErrorLine error={loaded.error} />;
   const file = props.businessId;
   const printLook: Look = look ?? (door.print?.menu_style === "dark" ? "lounge" : "ivory");
+  // A stay's poster is dark lounge unless Ivory is chosen: matte charcoal and gold.
+  const stayLook: Look = look ?? "lounge";
   const svg = classic ? door.qr_classic_svg : door.qr_svg;
   const where: Record<Destination, string> = {
     page: "your page here, with the chat open",
@@ -429,11 +433,11 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
         </div>
         <figure className="stay-preview-wrap">
           <div className="stay-preview" data-fonts={fontsReady}>
-            <div className={`print-root stays look-${printLook} preview`} ref={(node) => printVars(node, door, printLook)}>
+            <div className={`print-root stays look-${stayLook} preview`} ref={(node) => printVars(node, door, stayLook, STAY_GOLD)}>
               <StayPosterPage door={door} entry={previewEntry} words={shownWords} perk={offer.trim() || null} menu={door.browse === "Browse Menu" || door.print?.kind === "restaurant"} chat={door.print?.chat !== false} caption={captionFor(door.browse, door.print?.kind, door.print?.chat !== false)} address={door.url.replace(/^https?:\/\//, "")} />
             </div>
           </div>
-          <figcaption className="muted small">Preview. Each printed poster gets its own code; the look follows Ivory or Dark lounge above.</figcaption>
+          <figcaption className="muted small">Preview. Each printed poster gets its own code. Dark lounge unless you choose Ivory above.</figcaption>
         </figure>
         </div>
         {canEdit ? (
@@ -488,7 +492,7 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
         </div>
       </section>
 
-      {sheet ? createPortal(<PrintSheet door={door} sheet={sheet} look={printLook} numbered={numbered} stays={stayPosters} />, document.body) : null}
+      {sheet ? createPortal(<PrintSheet door={door} sheet={sheet} look={sheet === "stays" ? stayLook : printLook} numbered={numbered} stays={stayPosters} />, document.body) : null}
     </div>
   );
 }
@@ -580,20 +584,13 @@ const contrast = (a: [number, number, number], b: [number, number, number]) => {
 };
 const toHex = (rgb: number[]) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
 
-const mix = (hex: string, toward: [number, number, number], amount: number) => toHex(channels(hex).map((value, index) => value + (toward[index] - value) * amount));
-
-/** The printed colours on a sheet: the business's, its accent on paper, and a foil from the accent (a light and a deep tone around it). */
-function printVars(node: HTMLElement | null, door: Door, look: Look): void {
+/** The printed colours on a sheet: the business's, and its accent on paper (a stay's poster passes its gold). */
+function printVars(node: HTMLElement | null, door: Door, look: Look, base = door.color): void {
   if (!node) return;
-  const accent = printAccent(door.color, look);
-  const high = mix(accent, [255, 250, 235], 0.3);
-  const deep = mix(accent, [0, 0, 0], 0.38);
+  const accent = printAccent(base, look);
   node.style.setProperty("--print-brand", door.color);
   node.style.setProperty("--print-on-brand", door.on_color);
   node.style.setProperty("--print-accent", accent);
-  node.style.setProperty("--print-accent-hi", high);
-  node.style.setProperty("--print-accent-lo", deep);
-  node.style.setProperty("--print-foil", `linear-gradient(100deg, ${deep} 0%, ${high} 24%, ${accent} 46%, ${high} 66%, ${deep} 88%, ${accent} 100%)`);
   node.style.setProperty("--print-display-weight", String(door.print?.font_weight ?? 700));
 }
 
@@ -687,7 +684,7 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
   return (
     <div
       className={`print-root ${sheet} look-${look}`}
-      ref={(node) => printVars(node, door, look)}
+      ref={(node) => printVars(node, door, look, sheet === "stays" ? STAY_GOLD : door.color)}
     >
       {sheet === "poster" ? (
         <div className="print-poster">
@@ -716,34 +713,14 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
   );
 }
 
-/** Art Deco corners and a double hairline frame, drawn in millimetres on the A4 page. */
-function StayFrame() {
-  const fan = [15, 30, 45, 60, 75].map((degrees) => {
-    const angle = (degrees * Math.PI) / 180;
-    return `M${(9.4 + 6 * Math.cos(angle)).toFixed(2)} ${(9.4 + 6 * Math.sin(angle)).toFixed(2)}L${(9.4 + 17 * Math.cos(angle)).toFixed(2)} ${(9.4 + 17 * Math.sin(angle)).toFixed(2)}`;
-  }).join("");
-  return (
-    <svg className="ps-frame" viewBox="0 0 210 297" aria-hidden="true">
-      <rect className="ps-line" x="7" y="7" width="196" height="283" rx="1" />
-      <rect className="ps-line thin" x="9.4" y="9.4" width="191.2" height="278.2" rx=".6" />
-      {([[0, 0, 1, 1], [210, 0, -1, 1], [0, 297, 1, -1], [210, 297, -1, -1]] as const).map(([x, y, sx, sy]) => (
-        <g key={`${x}-${y}`} transform={`translate(${x} ${y}) scale(${sx} ${sy})`}>
-          <path className="ps-line thin" d="M9.4 26.4A17 17 0 0 0 26.4 9.4" />
-          <path className="ps-line thin" d="M9.4 29.4A20 20 0 0 0 29.4 9.4" />
-          <path className="ps-line thin" d={fan} />
-          <path className="ps-fill" d="M9.4 6.2L12.6 9.4L9.4 12.6L6.2 9.4Z" />
-        </g>
-      ))}
-    </svg>
-  );
-}
-
 /**
- * A stay's poster: full-bleed A4 in the venue's voice. Onyx (or ivory) with
- * gold foil lettering, an Art Deco frame, the venue's photo in an arched
- * window (or a gold sunrise), its logo as a medallion, the headline, three
- * points, the code in a framed card, and the guest offer as a ticket. A
- * numbered poster carries its number for the team ("No. 017").
+ * A stay's poster: full-bleed A4, a clean editorial layout in the venue's
+ * voice. Matte charcoal (or ivory), one gold hairline frame; a compact
+ * centred header (the line above, the logo or a monogram, the name and
+ * tagline, a short gold rule); the headline and the line under it with
+ * room to breathe; then, below a hairline, the points and the guest offer
+ * on the left and the code on the right, sharing top and bottom edges.
+ * A numbered poster carries its number for the team ("No. 017").
  */
 function StayPosterPage(props: { door: Door; entry: StayPoster; words?: StayWords | null; perk: string | null; menu: boolean; chat: boolean; caption: string; address: string }) {
   const { door, entry, menu, chat } = props;
@@ -762,22 +739,24 @@ function StayPosterPage(props: { door: Door; entry: StayPoster; words?: StayWord
   // The stay's name moves to the foot when the venue wrote its own line above the headline.
   const where = entry.number ? `No. ${String(entry.number).padStart(3, "0")}` : words.eyebrow && entry.label ? `For guests at ${entry.label}` : "";
   return (
-    <section className={`print-stay${door.cover_url ? " with-photo" : ""}`}>
-      <StayFrame />
-      <p className="ps-eyebrow"><i aria-hidden="true" /><span className="ps-foil">{eyebrow}</span><i aria-hidden="true" /></p>
-      <div className="ps-arch">{door.cover_url ? <img src={door.cover_url} alt="" /> : <span className="ps-rays" aria-hidden="true" />}</div>
-      <span className={`ps-medal${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" /> : <span className="ps-foil">{lettersOf(door.name)}</span>}</span>
-      <p className="ps-name">{door.name}</p>
-      {door.tagline ? <p className="ps-tagline">{door.tagline}</p> : null}
-      <p className={`ps-headline${headline.broken ? " two" : ""}`}>{headline.lead}{headline.broken ? <br /> : null}<span className="ps-foil">{headline.accent}</span></p>
-      <p className="ps-sub">{sub}</p>
-      <div className="ps-split">
+    <section className="print-stay">
+      <header className="ps-head">
+        <p className="ps-eyebrow">{eyebrow}</p>
+        <span className={`ps-logo${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" /> : lettersOf(door.name)}</span>
+        <p className="ps-name">{door.name}</p>
+        {door.tagline ? <p className="ps-tagline">{door.tagline}</p> : null}
+        <i className="ps-rule" aria-hidden="true" />
+      </header>
+      <div className="ps-hero">
+        <p className={`ps-headline${headline.broken ? " two" : ""}`}>{headline.lead}{headline.broken ? <br /> : null}<span className="ps-gold">{headline.accent}</span></p>
+        <p className="ps-sub">{sub}</p>
+      </div>
+      <div className={`ps-split${props.perk ? "" : " no-offer"}`}>
         <div className="ps-left">
           <ul className="ps-points">{points.map((point) => <li key={point}>{point}</li>)}</ul>
-          {props.perk ? <div className="ps-ticket"><span className="ps-ticket-label">Guest offer</span><span className="ps-ticket-text">{props.perk}</span></div> : null}
+          {props.perk ? <div className="ps-offer"><span className="ps-offer-label">Guest offer</span><span className="ps-offer-text">{props.perk}</span></div> : null}
         </div>
         <div className="ps-code">
-          {["tl", "tr", "bl", "br"].map((corner) => <i key={corner} className={`ps-corner ${corner}`} aria-hidden="true" />)}
           <img className="print-qr" src={svgUri(entry.svg)} alt="" />
           <span className="ps-call">{call}</span>
         </div>
