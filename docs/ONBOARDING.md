@@ -255,8 +255,10 @@ cancellation before going live.
   for 30 days, so the business knows which hosts are worth keeping. Place
   posters only in stays inside the delivery areas, and only with the
   host's permission.
-  Not sure yet which stays will take them? Choose **Numbered, place them
-  later**: up to 200 posters (No. 001 to 200), each with its own code
+  No stay names needed (the default, **Numbered, no names needed**): up to
+  200 posters, each with its own code and only a small mark for the team,
+  No. 017, No. XVII or TG-017 (the business's initials), never a place; the
+  accent is the business's own colour. Each with its own code
   (`?stay=Poster+17`), speaking to any guest staying nearby. When one goes
   up, note it under *Note where a numbered poster went up* ("17 is at
   Bahari Guest House"): its scans count from day one, Zaina asks a guest

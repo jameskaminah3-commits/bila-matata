@@ -6,7 +6,7 @@
 // security) and cached briefly.
 
 import { eq } from "drizzle-orm";
-import { businessSettings, cardDesigns, qrDestinations, type BusinessSettings, type CardDesign, type CardDetails, type QrDestination, type StayPosterWords, type VenuePayment } from "../db/schema.ts";
+import { businessSettings, cardDesigns, qrDestinations, type BusinessSettings, type CardDesign, type CardDetails, type QrDestination, type StayPosterWords, type VenuePayment, posterMarkers, type PosterMarker } from "../db/schema.ts";
 import { inBusiness } from "../db/tenant.ts";
 
 const CACHE_MS = Number(process.env.BUSINESS_CACHE_MS ?? "") || 30_000;
@@ -247,13 +247,17 @@ const posterText = (value: unknown, limit: number): string | null | undefined =>
 /** A stay poster's words, each optional; null (or nothing written) means the defaults. */
 export function checkStayPoster(input: unknown): { ok: true; value: StayPosterWords | null } | { ok: false; error: string } {
   if (input === null) return { ok: true, value: null };
-  if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, error: "stayPoster is { eyebrow, headline, subhead, points, call } or null" };
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, error: "stayPoster is { eyebrow, headline, subhead, points, call, marker } or null" };
   const given = input as Record<string, unknown>;
   const value: StayPosterWords = {};
   for (const key of ["eyebrow", "headline", "subhead", "call"] as const) {
     const text = posterText(given[key], POSTER_LIMITS[key]);
     if (text === undefined) return { ok: false, error: `stayPoster.${key} is plain text up to ${POSTER_LIMITS[key]} characters` };
     if (text) value[key] = text;
+  }
+  if (given.marker !== undefined && given.marker !== null) {
+    if (!posterMarkers.includes(given.marker as PosterMarker)) return { ok: false, error: `stayPoster.marker is one of ${posterMarkers.join(", ")}` };
+    if (given.marker !== "number") value.marker = given.marker as PosterMarker;
   }
   if (given.points !== undefined && given.points !== null) {
     if (!Array.isArray(given.points) || given.points.length > 3) return { ok: false, error: "stayPoster.points is up to 3 lines" };

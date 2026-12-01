@@ -24,10 +24,44 @@ const MAX_STAYS = 50;
 const MAX_STAY_POSTERS = 200;
 /** A poster printed before anyone knew which stay it would go to. */
 const isNumberedPoster = (stay: string) => /^Poster \d{1,4}$/.test(stay);
-/** A stay poster's gold, whatever the venue's colour (its logo carries the brand): #C9A227 on charcoal, deepened on ivory. */
-const STAY_GOLD = "#C9A227";
 /** A stay poster's words, each optional: the line above the headline, the headline, the line under it, up to three points, the call under the code. */
-export type StayWords = { eyebrow?: string; headline?: string; subhead?: string; points?: string[]; call?: string };
+export type StayWords = { eyebrow?: string; headline?: string; subhead?: string; points?: string[]; call?: string; marker?: Marker };
+/** How a numbered poster is marked for the team: No. 017, No. XVII, or the business's initials (TG-017). Never a place. */
+type Marker = "number" | "roman" | "initials";
+
+const roman = (value: number) => {
+  let rest = value;
+  let out = "";
+  for (const [size, letters] of [[1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"], [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"]] as const) {
+    while (rest >= size) { out += letters; rest -= size; }
+  }
+  return out;
+};
+
+/** A numbered poster's mark, as printed at its foot: "No. 017", "No. XVII" (up to 3999), or "TG-017". */
+export function posterMark(number: number, marker: Marker | undefined, name: string): string {
+  const padded = String(number).padStart(3, "0");
+  if (marker === "roman" && number <= 3999) return `No. ${roman(number)}`;
+  if (marker === "initials") return `${lettersOf(name)}-${padded}`;
+  return `No. ${padded}`;
+}
+
+/** A poster's number from what the team types: 17, 017, No. 17, XVII or TG-017. */
+export function posterNumber(text: string): number | null {
+  const clean = text.trim().replace(/^no\.?\s*/i, "");
+  const digits = /(\d{1,4})\s*$/.exec(clean);
+  if (digits) return Number(digits[1]) || null;
+  if (!/^[ivxlcdm]+$/i.test(clean)) return null;
+  const values: Record<string, number> = { I: 1, V: 5, X: 10, L: 50, C: 100, D: 500, M: 1000 };
+  const letters = clean.toUpperCase();
+  let total = 0;
+  for (let at = 0; at < letters.length; at++) {
+    const value = values[letters[at]];
+    total += at + 1 < letters.length && values[letters[at + 1]] > value ? -value : value;
+  }
+  // Only a well-formed numeral counts (IIII or VX don't).
+  return total >= 1 && total <= 3999 && roman(total) === letters ? total : null;
+}
 /** One stay's poster: its code, and what it says. A numbered poster has no stay name yet, only its number. */
 type StayPoster = { stay: string; svg: string; label: string | null; number: number | null };
 /** A table's or a stay's name in a code: short and plain (the service checks it the same way). */
@@ -115,7 +149,7 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
   // Posters for stays nearby: one page each, each with its own code (?stay=Nyali+Sunset).
   const [stayNames, setStayNames] = useState("");
   // Named stays, or numbered posters ("Poster 1" to "Poster 200") for stays not chosen yet, placed and named later.
-  const [stayMode, setStayMode] = useState<"named" | "numbered">("named");
+  const [stayMode, setStayMode] = useState<"named" | "numbered">("numbered");
   const [stayRun, setStayRun] = useState({ start: 1, count: 20 });
   const [perk, setPerk] = useState<string | null>(null);
   const [stayPosters, setStayPosters] = useState<StayPoster[] | null>(null);
@@ -175,6 +209,7 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
   const chats = door.stats.qr.chats + door.stats.link.chats + door.stats.card.chats;
   const offer = perk ?? door.stay_perk ?? "";
   const shownWords: StayWords = words ?? door.stay_poster ?? {};
+  const marker: Marker = shownWords.marker ?? "number";
   const wordsChanged = words !== null && JSON.stringify(cleanWords(words)) !== JSON.stringify(door.stay_poster ?? null);
   const saveWords = async () => {
     const saved = cleanWords(words ?? {});
@@ -385,8 +420,8 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
           });
         }}>
           <div className="segmented" role="group" aria-label="Which stays">
+            <button type="button" aria-pressed={stayMode === "numbered"} onClick={() => setStayMode("numbered")}>Numbered, no names needed</button>
             <button type="button" aria-pressed={stayMode === "named"} onClick={() => setStayMode("named")}>I know the stays</button>
-            <button type="button" aria-pressed={stayMode === "numbered"} onClick={() => setStayMode("numbered")}>Numbered, place them later</button>
           </div>
           {stayMode === "named" ? (
             <Field label="Stays, one per line" hint={`Up to ${MAX_STAYS}. Each gets its own page and code; ask your print shop for as many copies of each as you need.`} wide>
@@ -394,7 +429,12 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
             </Field>
           ) : (
             <>
-              <p className="muted small">Not sure yet which stays will take them? Print numbered posters (No. 001, 002…), each with its own code. When one goes up, note where below: its scans count from day one, and {door.assistant} uses the stay's name once you've noted it.</p>
+              <p className="muted small">No stay names needed: each poster carries only a small mark for your team ({posterMark(17, marker, door.name)}) and its own code, and speaks to any guest staying nearby. Its scans count from day one. If you like, note where one went up below, and {door.assistant} uses that stay's name from then on.</p>
+              <div className="segmented" role="group" aria-label="Mark on each poster">
+                {(["number", "roman", "initials"] as const).map((kind) => (
+                  <button key={kind} type="button" aria-pressed={marker === kind} disabled={!canEdit} onClick={() => setWords({ ...shownWords, marker: kind })}>{posterMark(17, kind, door.name)}</button>
+                ))}
+              </div>
               <div className="form-grid">
                 <Field label="Start at"><input type="number" min={1} max={9999} value={stayRun.start} onChange={(event) => setStayRun({ ...stayRun, start: Number(event.target.value) })} /></Field>
                 <Field label="How many"><input type="number" min={1} max={MAX_STAY_POSTERS} value={stayRun.count} onChange={(event) => setStayRun({ ...stayRun, count: Number(event.target.value) })} /></Field>
@@ -433,7 +473,7 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
         </div>
         <figure className="stay-preview-wrap">
           <div className="stay-preview" data-fonts={fontsReady}>
-            <div className={`print-root stays look-${stayLook} preview`} ref={(node) => printVars(node, door, stayLook, STAY_GOLD)}>
+            <div className={`print-root stays look-${stayLook} preview`} ref={(node) => printVars(node, door, stayLook, true)}>
               <StayPosterPage door={door} entry={previewEntry} words={shownWords} perk={offer.trim() || null} menu={door.browse === "Browse Menu" || door.print?.kind === "restaurant"} chat={door.print?.chat !== false} caption={captionFor(door.browse, door.print?.kind, door.print?.chat !== false)} address={door.url.replace(/^https?:\/\//, "")} />
             </div>
           </div>
@@ -443,9 +483,9 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
         {canEdit ? (
           <form className="place-poster" onSubmit={(event) => {
             event.preventDefault();
-            const number = Number.parseInt(placing.number, 10);
+            const number = posterNumber(placing.number) ?? 0;
             void placeAction.run(async () => {
-              if (!(number >= 1 && number <= 9999)) throw new Error("Write the poster's number, as printed at the bottom (No. 017 is 17).");
+              if (!(number >= 1 && number <= 9999)) throw new Error(`Write the poster's mark as printed at its foot, like ${posterMark(17, marker, door.name)} or 17.`);
               const place = placing.place.replace(/\s+/g, " ").trim();
               await api("PUT", businessPath(props.businessId, "/front-door/stays"), { stay: `Poster ${number}`, place: place || null });
               const stay = `Poster ${number}`;
@@ -453,11 +493,11 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
               const row = (door.stays ?? []).find((entry) => entry.stay === stay) ?? { stay, place: null, scans: 0, chats: 0, orders: 0 };
               setDoor({ ...door, stays: place || row.scans || row.chats || row.orders ? [...rest, { ...row, place: place || null }] : rest });
               setPlacing({ number: "", place: "" });
-            }, placing.place.trim() ? `Poster ${number} is noted at ${placing.place.trim()}.` : `Poster ${number} is no longer placed.`);
+            }, placing.place.trim() ? `${posterMark(number, marker, door.name)} is noted at ${placing.place.trim()}.` : `${posterMark(number, marker, door.name)} is no longer placed.`);
           }}>
             <h3 className="stays-heading">Note where a numbered poster went up</h3>
             <div className="place-row">
-              <Field label="Poster No."><input inputMode="numeric" value={placing.number} onChange={(event) => setPlacing({ ...placing, number: event.target.value.replace(/\D/g, "").slice(0, 4) })} placeholder="17" /></Field>
+              <Field label="Poster"><input value={placing.number} maxLength={12} onChange={(event) => setPlacing({ ...placing, number: event.target.value })} placeholder={posterMark(17, marker, door.name)} /></Field>
               <Field label="Is at"><input value={placing.place} maxLength={60} onChange={(event) => setPlacing({ ...placing, place: event.target.value })} placeholder="Nyali Sunset Apartments" /></Field>
               <button type="submit" className="button secondary small" disabled={placeAction.busy}>Save</button>
             </div>
@@ -472,7 +512,7 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
               <thead><tr><th scope="col">Stay</th><th scope="col" className="number">Scans</th><th scope="col" className="number">Chats</th><th scope="col" className="number">Orders</th></tr></thead>
               <tbody>{door.stays.map((row) => (
                 <tr key={row.stay}>
-                  <td>{row.place ?? (isNumberedPoster(row.stay) ? <span className="muted">Not placed yet</span> : row.stay)}{isNumberedPoster(row.stay) ? <span className="muted small"> · No. {row.stay.slice(7).padStart(3, "0")}</span> : null}</td>
+                  <td>{row.place ?? (isNumberedPoster(row.stay) ? <span className="muted">Not placed yet</span> : row.stay)}{isNumberedPoster(row.stay) ? <span className="muted small"> · {posterMark(Number(row.stay.slice(7)), marker, door.name)}</span> : null}</td>
                   <td className="number">{row.scans}</td><td className="number">{row.chats}</td><td className="number">{row.orders}</td>
                 </tr>
               ))}</tbody>
@@ -584,10 +624,22 @@ const contrast = (a: [number, number, number], b: [number, number, number]) => {
 };
 const toHex = (rgb: number[]) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
 
-/** The printed colours on a sheet: the business's, and its accent on paper (a stay's poster passes its gold). */
-function printVars(node: HTMLElement | null, door: Door, look: Look, base = door.color): void {
+/**
+ * A stay poster's accent: the business's own colour, lightened on charcoal or deepened on ivory
+ * only as far as it takes to read clearly (4.5:1), so its hue stays its own.
+ */
+export function stayAccent(color: string, look: Look): string {
+  const ground: [number, number, number] = look === "lounge" ? [17, 17, 17] : [248, 244, 236];
+  const toward: [number, number, number] = look === "lounge" ? [255, 255, 255] : [0, 0, 0];
+  let accent = channels(color);
+  for (let step = 0; step < 14 && contrast(accent, ground) < 4.5; step++) accent = accent.map((value, index) => value + (toward[index] - value) * 0.14) as [number, number, number];
+  return toHex(accent);
+}
+
+/** The printed colours on a sheet: the business's, and its accent on paper. */
+function printVars(node: HTMLElement | null, door: Door, look: Look, stays = false): void {
   if (!node) return;
-  const accent = printAccent(base, look);
+  const accent = stays ? stayAccent(door.color, look) : printAccent(door.color, look);
   node.style.setProperty("--print-brand", door.color);
   node.style.setProperty("--print-on-brand", door.on_color);
   node.style.setProperty("--print-accent", accent);
@@ -600,6 +652,7 @@ function cleanWords(words: StayWords): StayWords | null {
   const clean: StayWords = { eyebrow: tidy(words.eyebrow), headline: tidy(words.headline), subhead: tidy(words.subhead), call: tidy(words.call) };
   const points = (words.points ?? []).map((point) => tidy(point)).filter((point): point is string => Boolean(point));
   if (points.length) clean.points = points;
+  if (words.marker && words.marker !== "number") clean.marker = words.marker;
   for (const key of Object.keys(clean) as Array<keyof StayWords>) if (clean[key] === undefined) delete clean[key];
   return Object.keys(clean).length ? clean : null;
 }
@@ -684,7 +737,7 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
   return (
     <div
       className={`print-root ${sheet} look-${look}`}
-      ref={(node) => printVars(node, door, look, sheet === "stays" ? STAY_GOLD : door.color)}
+      ref={(node) => printVars(node, door, look, sheet === "stays")}
     >
       {sheet === "poster" ? (
         <div className="print-poster">
@@ -720,7 +773,8 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
  * tagline, a short gold rule); the headline and the line under it with
  * room to breathe; then, below a hairline, the points and the guest offer
  * on the left and the code on the right, sharing top and bottom edges.
- * A numbered poster carries its number for the team ("No. 017").
+ * A numbered poster names no place: only its mark for the team ("No. 017",
+ * "No. XVII" or "TG-017"). The accent is the venue's own colour.
  */
 function StayPosterPage(props: { door: Door; entry: StayPoster; words?: StayWords | null; perk: string | null; menu: boolean; chat: boolean; caption: string; address: string }) {
   const { door, entry, menu, chat } = props;
@@ -737,7 +791,7 @@ function StayPosterPage(props: { door: Door; entry: StayPoster; words?: StayWord
   ].filter((point): point is string => Boolean(point)).slice(0, 3);
   const call = words.call ?? (delivers ? "Scan to order" : props.caption);
   // The stay's name moves to the foot when the venue wrote its own line above the headline.
-  const where = entry.number ? `No. ${String(entry.number).padStart(3, "0")}` : words.eyebrow && entry.label ? `For guests at ${entry.label}` : "";
+  const where = entry.number ? posterMark(entry.number, words.marker, door.name) : words.eyebrow && entry.label ? `For guests at ${entry.label}` : "";
   return (
     <section className="print-stay">
       <header className="ps-head">

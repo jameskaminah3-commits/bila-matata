@@ -604,8 +604,8 @@ table.lines tr.total th, table.lines tr.total td { font-weight: 700; border-top:
 .print-trim.br { bottom: -4.5mm; right: -4.5mm; border-left-width: .2mm; border-top-width: .2mm; }
 
 /* A stay's poster: full-bleed A4 (its own page, no margin), a clean editorial layout. Matte charcoal
-   #111111 with ivory type and #C9A227 gold (or ivory paper with a deepened gold); one gold hairline
-   frame; nothing ornamental. Type sizes in px are CSS pixels (1/96 inch), so they print true. */
+   #111111 with ivory type and the venue's own colour as the accent (or ivory paper, the colour
+   deepened); one hairline frame in that colour; nothing ornamental. Type sizes in px are CSS pixels (1/96 inch), so they print true. */
 .print-root.stays { width: 210mm; --print-text: "Print Text", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 .print-root.stays.look-lounge { --print-surface: #111111; --print-ink: #f4eee2; --print-muted: #aaa292; --ps-card: rgba(255, 255, 255, .035); color-scheme: dark; }
 .print-root.stays.look-ivory { --print-surface: #f8f4ec; --print-ink: #15120d; --print-muted: #6a604f; --ps-card: rgba(0, 0, 0, .025); }

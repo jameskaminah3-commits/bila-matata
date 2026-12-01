@@ -240,6 +240,11 @@ test("a stay poster's words are the business's own, plain and short: bullet mark
   assert.equal(checkStayPoster({ headline: "x".repeat(61) }).ok, false);
   assert.equal(checkStayPoster({ points: ["a", "b", "c", "d"] }).ok, false);
   assert.equal(checkStayPoster("Staying in").ok, false);
+  // A numbered poster's mark: a style, never a place.
+  assert.deepEqual(checkStayPoster({ marker: "roman" }), { ok: true, value: { marker: "roman" } });
+  assert.deepEqual(checkStayPoster({ marker: "initials", call: "Scan to explore" }), { ok: true, value: { call: "Scan to explore", marker: "initials" } });
+  assert.deepEqual(checkStayPoster({ marker: "number" }), { ok: true, value: null }, "the default needs no saving");
+  assert.equal(checkStayPoster({ marker: "Nyali Sunset" }).ok, false);
 });
 
 test("a logo that spells the name is the heading: large, the name kept for screen readers", () => {

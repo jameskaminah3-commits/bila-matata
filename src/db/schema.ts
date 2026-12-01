@@ -320,7 +320,10 @@ export const businessSettings = pgTable("business_settings", {
 });
 export type BusinessSettings = typeof businessSettings.$inferSelect;
 /** A stay poster's words: the line above the headline, the headline, the line under it, up to three points, the call under the code. */
-export type StayPosterWords = { eyebrow?: string; headline?: string; subhead?: string; points?: string[]; call?: string };
+export type StayPosterWords = { eyebrow?: string; headline?: string; subhead?: string; points?: string[]; call?: string; marker?: PosterMarker };
+/** How a numbered stay poster is marked for the team: No. 017, No. XVII, or the business's initials (TG-017). Never a place. */
+export const posterMarkers = ["number", "roman", "initials"] as const;
+export type PosterMarker = (typeof posterMarkers)[number];
 export type WidgetSeen = { loaded?: { origin: string; at: string } | null; refused?: Array<{ origin: string; at: string }> };
 
 export const businessSecrets = pgTable("business_secrets", {
