@@ -185,8 +185,8 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
       await loadPrintFont(door?.print);
       await new Promise((resolve) => setTimeout(resolve, 120));
       await Promise.all(Array.from(document.querySelectorAll<HTMLImageElement>(".print-root img")).map((image) => image.decode().catch(() => undefined)));
-      // Every logo on its own ground before the print window opens (its load may have come first).
-      document.querySelectorAll<HTMLImageElement>(".print-root .ps-logo img").forEach(seatLogo);
+      // Every logo cut out and seated before the print window opens (its load may have come first).
+      await Promise.all(Array.from(document.querySelectorAll<HTMLImageElement>(".print-root .ps-logo img")).map((image) => (image.complete ? seatLogo(image) : Promise.resolve())));
       fitPoster();
       if (!cancelled) window.print();
     })();
@@ -777,42 +777,101 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
   );
 }
 
+/** A logo, cut out and seated: its plain ground taken away, trimmed to what it shows, and the tile colour that suits it. */
+type Seat = { src: string; ground: string } | null;
+const seats = new Map<string, Promise<Seat>>();
+
 /**
- * Seats a venue's logo in its tile with no edge showing: the tile takes the
- * logo's own ground (the colour at its corners), so a dark square logo sits
- * as one piece inside the ring. A logo with a clear ground gets white
- * behind dark lettering, or the page's own ground behind light lettering.
+ * Cuts a venue's logo out of its own plain ground (a white or coloured
+ * margin, found from the corners and filled in from the edges, so white
+ * lettering inside it stays), trims it to what it shows, and picks the
+ * tile behind it: the poster's own ground, so the logo sits inside the
+ * ring with no edge showing. Only thin lettering that would vanish there
+ * (a black wordmark on charcoal) gets the opposite ground (ivory).
  */
-function seatLogo(image: HTMLImageElement): void {
-  const tile = image.parentElement;
-  if (!tile) return;
+function cutOut(image: HTMLImageElement, page: string): Seat {
   try {
-    const size = 24;
+    const scale = Math.min(1, 512 / Math.max(image.naturalWidth || 1, image.naturalHeight || 1));
+    const w = Math.max(1, Math.round((image.naturalWidth || 1) * scale));
+    const h = Math.max(1, Math.round((image.naturalHeight || 1) * scale));
     const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = size;
+    canvas.width = w;
+    canvas.height = h;
     const context = canvas.getContext("2d", { willReadFrequently: true });
-    if (!context) return;
-    context.drawImage(image, 0, 0, size, size);
-    const data = context.getImageData(0, 0, size, size).data;
-    const pixel = (x: number, y: number) => Array.from(data.slice((y * size + x) * 4, (y * size + x) * 4 + 4));
-    const corners = [pixel(0, 0), pixel(size - 1, 0), pixel(0, size - 1), pixel(size - 1, size - 1)];
-    let ground: string;
-    if (corners.every((corner) => corner[3] > 230)) {
-      ground = toHex([0, 1, 2].map((channel) => corners.reduce((sum, corner) => sum + corner[channel], 0) / corners.length));
-    } else {
-      let light = 0;
-      let inked = 0;
-      for (let at = 0; at < data.length; at += 4) {
+    if (!context) return null;
+    context.drawImage(image, 0, 0, w, h);
+    const pixels = context.getImageData(0, 0, w, h);
+    const data = pixels.data;
+    const corners = [0, (w - 1) * 4, (h - 1) * w * 4, ((h - 1) * w + w - 1) * 4];
+    if (corners.every((at) => data[at + 3] > 230)) {
+      const ground = [0, 1, 2].map((channel) => corners.reduce((sum, at) => sum + data[at + channel], 0) / corners.length);
+      const plain = (at: number) => data[at + 3] > 0 && Math.abs(data[at] - ground[0]) + Math.abs(data[at + 1] - ground[1]) + Math.abs(data[at + 2] - ground[2]) < 60;
+      if (corners.every(plain)) {
+        // The plain ground, from the edges inwards: cleared.
+        const seen = new Uint8Array(w * h);
+        const stack: number[] = [];
+        for (let x = 0; x < w; x++) stack.push(x, (h - 1) * w + x);
+        for (let y = 0; y < h; y++) stack.push(y * w, y * w + w - 1);
+        while (stack.length) {
+          const point = stack.pop()!;
+          if (seen[point]) continue;
+          seen[point] = 1;
+          if (!plain(point * 4)) continue;
+          data[point * 4 + 3] = 0;
+          const x = point % w;
+          if (x > 0) stack.push(point - 1);
+          if (x < w - 1) stack.push(point + 1);
+          if (point >= w) stack.push(point - w);
+          if (point < (h - 1) * w) stack.push(point + w);
+        }
+      }
+    }
+    const surface = channels(page);
+    let [left, top, right, bottom, inked, faint] = [w, h, -1, -1, 0, 0];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const at = (y * w + x) * 4;
         if (data[at + 3] < 128) continue;
         inked += 1;
-        if (luminance([data[at], data[at + 1], data[at + 2]]) > 0.45) light += 1;
+        if (contrast([data[at], data[at + 1], data[at + 2]], surface) < 2.5) faint += 1;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y);
       }
-      const page = getComputedStyle(tile).getPropertyValue("--print-surface").trim() || "#111111";
-      ground = inked && light / inked > 0.5 ? page : "#ffffff";
     }
-    tile.style.setProperty("--ps-logo-ground", ground);
+    if (right < 0) return null;
+    const [width, height] = [right - left + 1, bottom - top + 1];
+    // A filled badge carries its own ground; thin lettering is judged by whether it reads on the page.
+    const badge = inked / (width * height) >= 0.35;
+    const lounge = luminance(surface) < 0.2;
+    const ground = badge || faint / inked < 0.6 ? page : lounge ? "#f6f1e7" : "#111111";
+    context.putImageData(pixels, 0, 0);
+    const pad = Math.round(Math.max(width, height) * 0.04);
+    const out = document.createElement("canvas");
+    out.width = width + pad * 2;
+    out.height = height + pad * 2;
+    out.getContext("2d")!.drawImage(canvas, left, top, width, height, pad, pad, width, height);
+    return { src: out.toDataURL("image/png"), ground };
   } catch {
-    // A logo that can't be read keeps a white tile.
+    // A logo that can't be read is shown as it is, on the poster's own ground.
+    return null;
+  }
+}
+
+/** Seats a venue's logo in its tile (once per logo and look), and waits until the seated logo is ready to print. */
+async function seatLogo(image: HTMLImageElement): Promise<void> {
+  const tile = image.parentElement;
+  if (!tile || image.dataset.seated === "1") return;
+  const page = getComputedStyle(tile).getPropertyValue("--print-surface").trim() || "#111111";
+  const key = `${image.currentSrc || image.src}|${page}`;
+  if (!seats.has(key)) seats.set(key, Promise.resolve().then(() => cutOut(image, page)));
+  const seat = await seats.get(key)!;
+  tile.style.setProperty("--ps-logo-ground", seat?.ground ?? page);
+  if (seat && image.dataset.seated !== "1") {
+    image.dataset.seated = "1";
+    image.src = seat.src;
+    await image.decode().catch(() => undefined);
   }
 }
 
@@ -849,7 +908,7 @@ function StayPosterPage(props: { door: Door; entry: StayPoster; words?: StayWord
     <section className="print-stay">
       <header className="ps-head">
         <p className="ps-eyebrow">{eyebrow}</p>
-        <span className={`ps-logo${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" onLoad={(event) => seatLogo(event.currentTarget)} /> : lettersOf(door.name)}</span>
+        <span className={`ps-logo${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" onLoad={(event) => void seatLogo(event.currentTarget)} /> : lettersOf(door.name)}</span>
         <p className="ps-name">{door.name}</p>
         {door.tagline ? <p className="ps-tagline">{door.tagline}</p> : null}
         <i className="ps-rule" aria-hidden="true" />
