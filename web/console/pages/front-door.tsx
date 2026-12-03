@@ -146,6 +146,8 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
   const [sheet, setSheet] = useState<Sheet | null>(null);
   // The menu to download: fetched when asked for, laid out in pages, printed (or saved as a PDF).
   const [menuSheet, setMenuSheet] = useState<Menu | null>(null);
+  // The print shop's file: each page on a larger sheet, 3 mm of bleed and crop marks around the A4 trim.
+  const [menuShop, setMenuShop] = useState(false);
   const menuAction = useAction();
   // Numbered table cards: each with its own code, which tells Zaina where the customer is ("Table 5").
   const [numbering, setNumbering] = useState({ label: "Table", start: 1, count: 10 });
@@ -181,13 +183,14 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
     if (!sheet) return;
     // A downloaded menu is named for the venue ("Tapas Gold — Menu.pdf").
     const title = document.title;
-    if (sheet === "menu" && door) document.title = `${door.name} — Menu`;
+    if (sheet === "menu" && door) document.title = `${door.name} — Menu${menuShop ? " (print shop, 3 mm bleed)" : ""}`;
     const done = () => {
       document.title = title;
       setSheet(null);
       setNumbered(null);
       setStayPosters(null);
       setMenuSheet(null);
+      setMenuShop(false);
     };
     window.addEventListener("afterprint", done, { once: true });
     let cancelled = false;
@@ -336,20 +339,29 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
           <PrintChoice title="Table cards" text="Two to a page: cut along the line and stand them on tables." onPrint={() => { setNumbered(null); setSheet("cards"); }} />
           <PrintChoice title="Table stickers" text="Six 85 mm squares to a page, with trim marks: ready for matte vinyl." onPrint={() => { setNumbered(null); setSheet("stickers"); }} />
           {door.browse ? (
-            <PrintChoice
-              title="Menu"
-              text={`Your full ${door.browse === "Browse Menu" ? "menu" : "list"} on A4 pages in your colours and lettering, with a cover and your code to order. Choose "Save as PDF" to download it.`}
-              action="Download the menu"
-              busy={menuAction.busy}
-              onPrint={() => void menuAction.run(async () => {
-                const menu = await api<Menu>("GET", businessPath(props.businessId, "/front-door/menu"));
-                if (!menu.items.length) throw new Error("Your menu is empty: add your items under Price list first.");
-                setNumbered(null);
-                setStayPosters(null);
-                setMenuSheet(menu);
-                setSheet("menu");
-              })}
-            />
+            <div className="print-choice menu-choice">
+              <h3>Menu</h3>
+              <p className="muted small">Your full {door.browse === "Browse Menu" ? "menu" : "list"} as it stands, on A4: a cover, then two columns in your colours and lettering, and your code to order. Choose "Save as PDF" in the print window.</p>
+              <div className="segmented" role="group" aria-label="Menu look">
+                <button type="button" aria-pressed={stayLook === "lounge"} onClick={() => setLook("lounge")}>Dark</button>
+                <button type="button" aria-pressed={stayLook === "ivory"} onClick={() => setLook("ivory")}>Light</button>
+              </div>
+              <div className="actions start">
+                {([false, true] as const).map((shop) => (
+                  <Button key={String(shop)} small kind={shop ? "secondary" : "primary"} busy={menuAction.busy} onClick={() => void menuAction.run(async () => {
+                    const menu = await api<Menu>("GET", businessPath(props.businessId, "/front-door/menu"));
+                    if (!menu.items.length) throw new Error("Your menu is empty: add your items under Price list first.");
+                    setNumbered(null);
+                    setStayPosters(null);
+                    setMenuShop(shop);
+                    setMenuSheet(menu);
+                    setSheet("menu");
+                  })}>{shop ? "Print-shop PDF" : "Download the menu"}</Button>
+                ))}
+              </div>
+              <p className="muted small">Download: A4, edge to edge, for sharing and office printers. Print-shop PDF: each page with 3 mm of bleed and crop marks, so the shop trims it to A4 with no white edges.</p>
+              <Message message={menuAction.message} />
+            </div>
           ) : null}
         </div>
         <form className="print-numbered" onSubmit={(event) => {
@@ -564,7 +576,7 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
         </div>
       </section>
 
-      {sheet ? createPortal(<PrintSheet door={door} sheet={sheet} look={sheet === "stays" || sheet === "menu" ? stayLook : printLook} numbered={numbered} stays={stayPosters} menu={menuSheet} />, document.body) : null}
+      {sheet ? createPortal(<PrintSheet door={door} sheet={sheet} look={sheet === "stays" || sheet === "menu" ? stayLook : printLook} numbered={numbered} stays={stayPosters} menu={menuSheet} shop={menuShop} />, document.body) : null}
     </div>
   );
 }
@@ -665,15 +677,43 @@ const contrast = (a: [number, number, number], b: [number, number, number]) => {
 };
 const toHex = (rgb: number[]) => `#${rgb.map((v) => Math.round(v).toString(16).padStart(2, "0")).join("")}`;
 
+const toHsl = ([r, g, b]: [number, number, number]): [number, number, number] => {
+  const [red, green, blue] = [r / 255, g / 255, b / 255];
+  const max = Math.max(red, green, blue);
+  const min = Math.min(red, green, blue);
+  const light = (max + min) / 2;
+  if (max === min) return [0, 0, light];
+  const delta = max - min;
+  const sat = light > 0.5 ? delta / (2 - max - min) : delta / (max + min);
+  const hue = max === red ? (green - blue) / delta + (green < blue ? 6 : 0) : max === green ? (blue - red) / delta + 2 : (red - green) / delta + 4;
+  return [hue * 60, sat, light];
+};
+const fromHsl = ([hue, sat, light]: [number, number, number]): [number, number, number] => {
+  const chroma = (1 - Math.abs(2 * light - 1)) * sat;
+  const x = chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
+  const m = light - chroma / 2;
+  const [r, g, b] = hue < 60 ? [chroma, x, 0] : hue < 120 ? [x, chroma, 0] : hue < 180 ? [0, chroma, x] : hue < 240 ? [0, x, chroma] : hue < 300 ? [x, 0, chroma] : [chroma, 0, x];
+  return [(r + m) * 255, (g + m) * 255, (b + m) * 255];
+};
+
 /**
- * A stay poster's accent: the business's own colour, lightened on charcoal or deepened on ivory
- * only as far as it takes to read clearly (4.5:1), so its hue stays its own.
+ * A stay poster's (and the menu's) accent: the business's own colour, made
+ * lighter on charcoal or deeper on ivory only as far as it takes to read
+ * clearly (4.5:1), in lightness alone, so its hue stays its own. A gold
+ * deepened for ivory turns towards antique bronze rather than olive.
  */
 export function stayAccent(color: string, look: Look): string {
   const ground: [number, number, number] = look === "lounge" ? [17, 17, 17] : [248, 244, 236];
-  const toward: [number, number, number] = look === "lounge" ? [255, 255, 255] : [0, 0, 0];
-  let accent = channels(color);
-  for (let step = 0; step < 14 && contrast(accent, ground) < 4.5; step++) accent = accent.map((value, index) => value + (toward[index] - value) * 0.14) as [number, number, number];
+  let [hue, sat, light] = toHsl(channels(color));
+  if (look === "ivory" && hue >= 38 && hue <= 66 && sat > 0.25) {
+    hue = 38;
+    sat = Math.max(sat, 0.66);
+  }
+  let accent = fromHsl([hue, sat, light]);
+  for (let step = 0; step < 40 && contrast(accent, ground) < 4.5; step++) {
+    light = look === "lounge" ? Math.min(0.97, light + 0.02) : Math.max(0.05, light - 0.02);
+    accent = fromHsl([hue, sat, light]);
+  }
   return toHex(accent);
 }
 
@@ -731,7 +771,7 @@ function PrintPay(props: { pay: Door["pay"] }) {
 /** Small marks outside a sticker's corners, for the cutter. */
 const TrimMarks = () => <>{["tl", "tr", "bl", "br"].map((corner) => <i key={corner} className={`print-trim ${corner}`} aria-hidden="true" />)}</>;
 
-function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Array<{ spot: string; svg: string }> | null; stays?: StayPoster[] | null; menu?: Menu | null }) {
+function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Array<{ spot: string; svg: string }> | null; stays?: StayPoster[] | null; menu?: Menu | null; shop?: boolean }) {
   const { door, sheet, look } = props;
   const chat = door.print?.chat !== false;
   const logo = <span className={`print-logo${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" /> : lettersOf(door.name)}</span>;
@@ -777,7 +817,7 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
   const chunk = <T,>(list: T[], size: number) => Array.from({ length: Math.ceil(list.length / size) }, (_, index) => list.slice(index * size, index * size + size));
   return (
     <div
-      className={`print-root ${sheet} look-${look}`}
+      className={`print-root ${sheet}${sheet === "menu" && props.shop ? " shop" : ""} look-${look}`}
       ref={(node) => printVars(node, door, look, sheet === "stays" || sheet === "menu")}
     >
       {sheet === "poster" ? (
@@ -796,7 +836,7 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
           <div className="print-foot"><p className="print-address">{address}</p><p className="print-powered">{POWERED}</p></div>
         </div>
       ) : null}
-      {sheet === "menu" && props.menu ? <MenuPages door={door} menu={props.menu} chat={chat} /> : null}
+      {sheet === "menu" && props.menu ? <MenuPages door={door} menu={props.menu} chat={chat} shop={Boolean(props.shop)} /> : null}
       {sheet === "stays" ? (props.stays ?? []).map((entry) => <StayPosterPage key={entry.stay} door={door} entry={entry} words={door.stay_poster} perk={door.stay_perk ?? null} menu={menu} chat={chat} caption={caption} address={address} />) : null}
       {sheet === "cards" ? (numbered ? chunk(numbered, 2) : [[undefined, undefined]]).map((pair, page) => (
         <div className="print-cards" key={page}>{pair.map((entry, index) => card(page * 2 + index, entry))}</div>
@@ -979,8 +1019,8 @@ const MENU_COLUMN_MM = 241;
  * every heading and item in the venue's own lettering, so a heading is
  * never left at the foot of a column without its first item.
  */
-function MenuPages(props: { door: Door; menu: Menu; chat: boolean }) {
-  const { door, menu, chat } = props;
+function MenuPages(props: { door: Door; menu: Menu; chat: boolean; shop: boolean }) {
+  const { door, menu, chat, shop } = props;
   const blocks = useMemo<MenuBlock[]>(() => {
     const order = [...menu.sections, ...new Set(menu.items.map((item) => item.section ?? "").filter((section) => !menu.sections.includes(section)))];
     const out: MenuBlock[] = [];
@@ -1067,25 +1107,38 @@ function MenuPages(props: { door: Door; menu: Menu; chat: boolean }) {
       </div>
     );
   };
+  const sheets = [
+    <section className="menu-page menu-cover" key="cover">
+      <p className="mc-eyebrow">{door.tagline ?? ""}</p>
+      <div className="mc-center">
+        <span className={`ps-logo mc-logo${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" onLoad={(event) => void seatLogo(event.currentTarget)} /> : lettersOf(door.name)}</span>
+        <p className="mc-name">{door.name}</p>
+        <i className="ps-rule" aria-hidden="true" />
+        <p className="mc-title">{title}</p>
+      </div>
+      <p className="mc-foot">{contact}</p>
+    </section>,
+    ...(pages ?? []).map((page, number) => (
+      <section className="menu-page" key={number}>
+        <header className="menu-head"><span>{door.name}</span><i aria-hidden="true" /><span>{title}</span></header>
+        <div className="menu-body">{page.map((column, index) => <div className="menu-col" key={index}>{column.map(block)}</div>)}</div>
+        <footer className="menu-foot"><span>{note}</span><span className="menu-number">{number + 2}</span><span>{host}</span></footer>
+      </section>
+    )),
+  ];
   return (
     <>
-      <section className="menu-page menu-cover">
-        <p className="mc-eyebrow">{door.tagline ?? ""}</p>
-        <div className="mc-center">
-          <span className={`ps-logo mc-logo${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" onLoad={(event) => void seatLogo(event.currentTarget)} /> : lettersOf(door.name)}</span>
-          <p className="mc-name">{door.name}</p>
-          <i className="ps-rule" aria-hidden="true" />
-          <p className="mc-title">{title}</p>
-        </div>
-        <p className="mc-foot">{contact}</p>
-      </section>
-      {(pages ?? []).map((page, number) => (
-        <section className="menu-page" key={number}>
-          <header className="menu-head"><span>{door.name}</span><i aria-hidden="true" /><span>{title}</span></header>
-          <div className="menu-body">{page.map((column, index) => <div className="menu-col" key={index}>{column.map(block)}</div>)}</div>
-          <footer className="menu-foot"><span>{note}</span><span className="menu-number">{number + 2}</span><span>{host}</span></footer>
-        </section>
-      ))}
+      {shop
+        ? sheets.map((page, index) => (
+          // The print shop's sheet: the A4 page at its trim, its ground carried 3 mm past it, crop marks in the margin.
+          <div className="shop-sheet" key={index}>
+            <i className="shop-bleed" aria-hidden="true" />
+            {page}
+            {["tl-h", "tl-v", "tr-h", "tr-v", "bl-h", "bl-v", "br-h", "br-v"].map((mark) => <i key={mark} className={`shop-mark ${mark}`} aria-hidden="true" />)}
+            <p className="shop-slug">{door.name} — {title} · page {index + 1} of {sheets.length} · trim 210 × 297 mm · bleed 3 mm</p>
+          </div>
+        ))
+        : sheets}
       {pages ? null : <div className="menu-measure" ref={measure}>{blocks.map(block)}</div>}
     </>
   );

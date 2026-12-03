@@ -293,8 +293,13 @@ cancellation before going live.
   a section heading never sits alone at the foot of a column: headings in
   the venue's lettering, prices in its colour with dotted leaders, the
   currency said once at the foot, and last the code to the live menu and
-  how to pay with M-Pesa. Dark lounge unless Ivory is chosen. The print
-  window opens with the file named "<Venue> — Menu": choose "Save as PDF".
+  how to pay with M-Pesa. Dark or Light (a deeper, antique gold on
+  ivory). Two files: **Download the menu** (A4, edge to edge, for sharing
+  and office printers) and **Print-shop PDF** (each A4 page on a 234 × 321
+  mm sheet with 3 mm of bleed and crop marks, so the shop trims it with no
+  white edges; 300–350 gsm matte card, matte or soft-touch lamination, a
+  proof first). The print window opens with the file named "<Venue> —
+  Menu" (or "… (print shop, 3 mm bleed)"): choose "Save as PDF".
 - **Business cards** (Settings): included with their plan. Download the
   print PDF, or the studio prints them as a separate service.
 - **Rooms on request** where there's no calendar: the owner accepts or

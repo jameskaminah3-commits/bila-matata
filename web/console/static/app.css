@@ -666,7 +666,8 @@ table.lines tr.total th, table.lines tr.total td { font-weight: 700; border-top:
 /* A name that wraps has its price level with its last line, the leader running up to it. */
 .mi-line { display: flex; align-items: baseline; align-items: last baseline; gap: 2.4mm; }
 .mi-name { flex: 0 1 auto; min-width: 0; font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: 4.2mm; line-height: 1.25; color: var(--print-ink); }
-.mi-leader { flex: 1 1 4mm; min-width: 4mm; align-self: flex-end; margin-bottom: 1.1mm; border-bottom: 1px dotted var(--print-accent); opacity: .55; }
+/* The leader fills the room a name leaves on its line, and gives way entirely when the name needs it (no stub of dots). */
+.mi-leader { flex: 1 1 0; min-width: 0; align-self: flex-end; margin-bottom: 1.1mm; border-bottom: 1px dotted var(--print-accent); opacity: .55; }
 .mi-price { flex: none; font-size: 3.8mm; font-weight: 600; color: var(--print-accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .mi-desc { margin-top: 1.3mm !important; font-size: 3.05mm; line-height: 1.45; color: var(--print-muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .mi-sizes { margin-top: 1.4mm !important; display: flex; flex-wrap: wrap; gap: 1mm 5mm; font-size: 3.15mm; color: var(--print-ink); }
@@ -690,6 +691,23 @@ table.lines tr.total th, table.lines tr.total td { font-weight: 700; border-top:
 .mc-center .ps-rule { margin-top: 9mm; }
 .mc-title { margin-top: 8mm !important; font-size: 13px; font-weight: 600; letter-spacing: .55em; text-indent: .55em; text-transform: uppercase; color: var(--print-accent); }
 .mc-foot { font-size: 9.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--print-muted); max-width: 160mm; line-height: 1.7; }
+/* The menu's print-shop file: each A4 page at its trim on a 234 × 321 mm sheet, its ground carried 3 mm past the
+   trim (bleed), and crop marks in the white margin, 3 mm clear of the bleed, in hairline black. */
+.print-root.menu.shop { width: 234mm; }
+.shop-sheet { page: menu-shop; position: relative; width: 234mm; height: 321mm; overflow: hidden; background: #ffffff; break-inside: avoid; page-break-inside: avoid; }
+.shop-sheet + .shop-sheet { break-before: page; page-break-before: always; }
+.shop-bleed { position: absolute; left: 9mm; top: 9mm; width: 216mm; height: 303mm; background: var(--print-surface); }
+.shop-sheet > .menu-page { position: absolute; left: 12mm; top: 12mm; page: menu-shop; }
+.shop-mark { position: absolute; background: #000000; }
+.shop-mark[class*="-h"] { width: 7mm; height: .1mm; }
+.shop-mark[class*="-v"] { width: .1mm; height: 7mm; }
+.shop-mark.tl-h { left: 1mm; top: 12mm; } .shop-mark.tl-v { left: 12mm; top: 1mm; }
+.shop-mark.tr-h { right: 1mm; top: 12mm; } .shop-mark.tr-v { right: 12mm; top: 1mm; }
+.shop-mark.bl-h { left: 1mm; bottom: 12mm; } .shop-mark.bl-v { left: 12mm; bottom: 1mm; }
+.shop-mark.br-h { right: 1mm; bottom: 12mm; } .shop-mark.br-v { right: 12mm; bottom: 1mm; }
+.shop-slug { position: absolute; left: 0; right: 0; bottom: 3.2mm; margin: 0; text-align: center; font: 500 6pt/1 Inter, system-ui, sans-serif; letter-spacing: .04em; color: #555555; }
+.menu-choice .segmented { justify-self: start; }
+.menu-choice .actions { flex-wrap: wrap; }
 /* The live preview beside the form: the same page, scaled to fit. */
 .stays-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
 .stays-main { min-width: 0; }
@@ -712,6 +730,7 @@ table.lines tr.total th, table.lines tr.total td { font-weight: 700; border-top:
 @media print {
   @page { size: A4 portrait; margin: 10mm; }
   @page stay-poster { size: A4 portrait; margin: 0; }
+  @page menu-shop { size: 234mm 321mm; margin: 0; }
   html, body { background: #ffffff !important; margin: 0 !important; }
   #root { display: none !important; }
   .print-root { position: static; left: auto; background: transparent; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
