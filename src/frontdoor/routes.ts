@@ -19,6 +19,7 @@
 //
 //   Its team, from the dashboard (/v1/staff/businesses/:businessId/…):
 //   GET    front-door                 viewer   the address, the QR codes, where scans go, whether it's open, and how many came through it
+//   GET    front-door/menu            viewer   its menu as it stands, for the printed (downloaded) menu
 //   PUT    front-door/stays           manager  where a numbered stay poster went up ({ stay: "Poster 17", place }; null clears)
 //   GET    brand                      viewer   its pictures' addresses and size limits
 //   PUT    brand/:kind                manager  a new logo or cover (the picture itself as the request body)
@@ -332,6 +333,26 @@ export function registerFrontDoorRoutes(app: Express, config: PlatformConfig): v
       limits: { logo_kb: Math.round(BRAND_MAX_BYTES.logo / 1024), cover_kb: Math.round(BRAND_MAX_BYTES.cover / 1024) },
     };
   };
+
+  // The business's menu as it stands, for its printed (and downloaded) menu: every section and item, in stock or not today.
+  app.get(`${base}/front-door/menu`, staff, requireBusinessRole("viewer"), async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const business = staffOf(req).business!;
+      const settings = await getBusinessSettings(business.id);
+      const catalogue = await doorCatalogue(business, settings ?? null).catch(() => null);
+      const items = (catalogue?.items ?? []).filter((item) => !item.booking).map((item) => ({
+        name: item.name,
+        description: item.description,
+        price: item.price,
+        section: item.section,
+        variants: item.variants.map((variant) => ({ label: variant.label, price: variant.price })),
+      }));
+      res.setHeader("Cache-Control", "no-store");
+      res.json({ title: catalogue?.tab ?? null, sections: catalogue?.sections ?? [], items });
+    } catch (error) {
+      next(error);
+    }
+  });
 
   app.put(`${base}/front-door/stays`, staff, requireBusinessRole("manager"), async (req: Request, res: Response, next: NextFunction) => {
     try {

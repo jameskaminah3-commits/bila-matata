@@ -286,6 +286,15 @@ cancellation before going live.
   from its setup (menu, delivery areas, bookings), not from the poster.
 - Every page and printed card says *Powered by Bila Matata*
   (bilamatata.com).
+- **Download the menu** (Settings → QR code & link → Print it): the whole
+  menu as it stands, every section and item (in stock today or not), on
+  A4: a cover (the logo in its ring, the name, the tagline, "Menu",
+  phone and address), then pages of two columns laid out by measuring, so
+  a section heading never sits alone at the foot of a column: headings in
+  the venue's lettering, prices in its colour with dotted leaders, the
+  currency said once at the foot, and last the code to the live menu and
+  how to pay with M-Pesa. Dark lounge unless Ivory is chosen. The print
+  window opens with the file named "<Venue> — Menu": choose "Save as PDF".
 - **Business cards** (Settings): included with their plan. Download the
   print PDF, or the studio prints them as a separate service.
 - **Rooms on request** where there's no calendar: the owner accepts or

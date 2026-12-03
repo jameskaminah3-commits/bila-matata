@@ -10,7 +10,7 @@
 // What is printed is drawn here and shown only to the printer: the page's
 // own print styles hide the dashboard and show the sheet.
 
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, businessPath } from "../api.ts";
 import { atLeast, type Role } from "../types.ts";
@@ -108,7 +108,10 @@ export type Door = {
   stats: { days: number; qr: { visits: number; chats: number }; link: { visits: number; chats: number }; card: { visits: number; chats: number } };
 };
 export type CardDetails = { design: "signature" | "minimal" | "bold"; personName: string | null; personTitle: string | null; phone: string | null; email: string | null; website: string | null; address: string | null };
-type Sheet = "poster" | "cards" | "stickers" | "stays";
+type Sheet = "poster" | "cards" | "stickers" | "stays" | "menu";
+/** The business's menu as it stands, for the downloaded menu (GET front-door/menu). */
+type MenuItem = { name: string; description: string | null; price: string | null; section: string | null; variants: Array<{ label: string; price: string | null }> };
+type Menu = { title: string | null; sections: string[]; items: MenuItem[] };
 /** The printed look: ivory for a daytime café, a dark lounge card for a dark menu. */
 type Look = "ivory" | "lounge";
 
@@ -141,6 +144,9 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
   const [door, setDoor] = useState<Door | null>(null);
   const [copied, setCopied] = useState(false);
   const [sheet, setSheet] = useState<Sheet | null>(null);
+  // The menu to download: fetched when asked for, laid out in pages, printed (or saved as a PDF).
+  const [menuSheet, setMenuSheet] = useState<Menu | null>(null);
+  const menuAction = useAction();
   // Numbered table cards: each with its own code, which tells Zaina where the customer is ("Table 5").
   const [numbering, setNumbering] = useState({ label: "Table", start: 1, count: 10 });
   const [numbered, setNumbered] = useState<Array<{ spot: string; svg: string }> | null>(null);
@@ -173,16 +179,23 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
   // Print once the sheet is on the page, then put the dashboard back.
   useEffect(() => {
     if (!sheet) return;
+    // A downloaded menu is named for the venue ("Tapas Gold — Menu.pdf").
+    const title = document.title;
+    if (sheet === "menu" && door) document.title = `${door.name} — Menu`;
     const done = () => {
+      document.title = title;
       setSheet(null);
       setNumbered(null);
       setStayPosters(null);
+      setMenuSheet(null);
     };
     window.addEventListener("afterprint", done, { once: true });
     let cancelled = false;
     void (async () => {
       // The venue's own lettering and every picture are ready before the print window opens.
       await loadPrintFont(door?.print);
+      // A menu's pages are laid out once its lettering has loaded.
+      for (let wait = 0; wait < 60 && document.querySelector(".print-root .menu-measure"); wait++) await new Promise((resolve) => setTimeout(resolve, 50));
       await new Promise((resolve) => setTimeout(resolve, 120));
       await Promise.all(Array.from(document.querySelectorAll<HTMLImageElement>(".print-root img")).map((image) => image.decode().catch(() => undefined)));
       // Every logo cut out and seated before the print window opens (its load may have come first).
@@ -192,6 +205,7 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
     })();
     return () => {
       cancelled = true;
+      document.title = title;
       window.removeEventListener("afterprint", done);
     };
   }, [sheet]);
@@ -321,6 +335,22 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
           <PrintChoice title="Poster" text="One A4 page for the door, the wall or the counter." onPrint={() => { setNumbered(null); setSheet("poster"); }} />
           <PrintChoice title="Table cards" text="Two to a page: cut along the line and stand them on tables." onPrint={() => { setNumbered(null); setSheet("cards"); }} />
           <PrintChoice title="Table stickers" text="Six 85 mm squares to a page, with trim marks: ready for matte vinyl." onPrint={() => { setNumbered(null); setSheet("stickers"); }} />
+          {door.browse ? (
+            <PrintChoice
+              title="Menu"
+              text={`Your full ${door.browse === "Browse Menu" ? "menu" : "list"} on A4 pages in your colours and lettering, with a cover and your code to order. Choose "Save as PDF" to download it.`}
+              action="Download the menu"
+              busy={menuAction.busy}
+              onPrint={() => void menuAction.run(async () => {
+                const menu = await api<Menu>("GET", businessPath(props.businessId, "/front-door/menu"));
+                if (!menu.items.length) throw new Error("Your menu is empty: add your items under Price list first.");
+                setNumbered(null);
+                setStayPosters(null);
+                setMenuSheet(menu);
+                setSheet("menu");
+              })}
+            />
+          ) : null}
         </div>
         <form className="print-numbered" onSubmit={(event) => {
           event.preventDefault();
@@ -534,17 +564,17 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
         </div>
       </section>
 
-      {sheet ? createPortal(<PrintSheet door={door} sheet={sheet} look={sheet === "stays" ? stayLook : printLook} numbered={numbered} stays={stayPosters} />, document.body) : null}
+      {sheet ? createPortal(<PrintSheet door={door} sheet={sheet} look={sheet === "stays" || sheet === "menu" ? stayLook : printLook} numbered={numbered} stays={stayPosters} menu={menuSheet} />, document.body) : null}
     </div>
   );
 }
 
-function PrintChoice(props: { title: string; text: string; onPrint: () => void }) {
+function PrintChoice(props: { title: string; text: string; onPrint: () => void; action?: string; busy?: boolean }) {
   return (
     <div className="print-choice">
       <h3>{props.title}</h3>
       <p className="muted small">{props.text}</p>
-      <Button small kind="primary" onClick={props.onPrint}>Print {props.title.toLowerCase()}</Button>
+      <Button small kind="primary" busy={props.busy} onClick={props.onPrint}>{props.action ?? `Print ${props.title.toLowerCase()}`}</Button>
     </div>
   );
 }
@@ -701,7 +731,7 @@ function PrintPay(props: { pay: Door["pay"] }) {
 /** Small marks outside a sticker's corners, for the cutter. */
 const TrimMarks = () => <>{["tl", "tr", "bl", "br"].map((corner) => <i key={corner} className={`print-trim ${corner}`} aria-hidden="true" />)}</>;
 
-function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Array<{ spot: string; svg: string }> | null; stays?: StayPoster[] | null }) {
+function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Array<{ spot: string; svg: string }> | null; stays?: StayPoster[] | null; menu?: Menu | null }) {
   const { door, sheet, look } = props;
   const chat = door.print?.chat !== false;
   const logo = <span className={`print-logo${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" /> : lettersOf(door.name)}</span>;
@@ -748,7 +778,7 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
   return (
     <div
       className={`print-root ${sheet} look-${look}`}
-      ref={(node) => printVars(node, door, look, sheet === "stays")}
+      ref={(node) => printVars(node, door, look, sheet === "stays" || sheet === "menu")}
     >
       {sheet === "poster" ? (
         <div className="print-poster">
@@ -766,6 +796,7 @@ function PrintSheet(props: { door: Door; sheet: Sheet; look: Look; numbered?: Ar
           <div className="print-foot"><p className="print-address">{address}</p><p className="print-powered">{POWERED}</p></div>
         </div>
       ) : null}
+      {sheet === "menu" && props.menu ? <MenuPages door={door} menu={props.menu} chat={chat} /> : null}
       {sheet === "stays" ? (props.stays ?? []).map((entry) => <StayPosterPage key={entry.stay} door={door} entry={entry} words={door.stay_poster} perk={door.stay_perk ?? null} menu={menu} chat={chat} caption={caption} address={address} />) : null}
       {sheet === "cards" ? (numbered ? chunk(numbered, 2) : [[undefined, undefined]]).map((pair, page) => (
         <div className="print-cards" key={page}>{pair.map((entry, index) => card(page * 2 + index, entry))}</div>
@@ -933,5 +964,129 @@ function StayPosterPage(props: { door: Door; entry: StayPoster; words?: StayWord
         <span>Powered by Bila Matata</span>
       </div>
     </section>
+  );
+}
+
+type MenuBlock = { key: string; kind: "section"; title: string } | { key: string; kind: "item"; item: MenuItem } | { key: string; kind: "close" };
+/** A menu page's two columns, each as tall as this (the page less its frame, head and foot). */
+const MENU_COLUMN_MM = 241;
+
+/**
+ * The downloaded menu: a cover (the logo in its ring, the name, "Menu"),
+ * then A4 pages of two columns, each section headed in the venue's
+ * lettering and each item with its price in the venue's colour, and last
+ * the code to order and how to pay. The pages are laid out by measuring
+ * every heading and item in the venue's own lettering, so a heading is
+ * never left at the foot of a column without its first item.
+ */
+function MenuPages(props: { door: Door; menu: Menu; chat: boolean }) {
+  const { door, menu, chat } = props;
+  const blocks = useMemo<MenuBlock[]>(() => {
+    const order = [...menu.sections, ...new Set(menu.items.map((item) => item.section ?? "").filter((section) => !menu.sections.includes(section)))];
+    const out: MenuBlock[] = [];
+    for (const section of order) {
+      const items = menu.items.filter((item) => (item.section ?? "") === section);
+      if (!items.length) continue;
+      if (section) out.push({ key: `s:${section}`, kind: "section", title: section });
+      items.forEach((item, index) => out.push({ key: `i:${section}:${index}`, kind: "item", item }));
+    }
+    out.push({ key: "close", kind: "close" });
+    return out;
+  }, [menu]);
+  // Prices all in one currency read cleaner without it on every line; it's said once at the foot.
+  const { money, note } = useMemo(() => {
+    const prices = menu.items.flatMap((item) => [item.price, ...item.variants.map((variant) => variant.price)]).filter((price): price is string => Boolean(price));
+    const prefix = /^(KSh|KES|USD|US\$|\$)\s?/.exec(prices[0] ?? "")?.[0] ?? null;
+    const common = prefix && prices.every((price) => price.startsWith(prefix)) ? prefix : null;
+    const word = common?.trim() === "KSh" || common?.trim() === "KES" ? "Kenya shillings" : common?.trim() === "$" || common?.trim() === "USD" || common?.trim() === "US$" ? "US dollars" : null;
+    return { money: (price: string) => (common ? price.slice(common.length) : price), note: word ? `Prices in ${word}` : "" };
+  }, [menu]);
+  const [pages, setPages] = useState<MenuBlock[][][] | null>(null);
+  const measure = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    let cancelled = false;
+    setPages(null);
+    void document.fonts.ready.then(() => {
+      const box = measure.current;
+      if (cancelled || !box) return;
+      const heights = Array.from(box.children).map((child) => (child as HTMLElement).offsetHeight);
+      const limit = (MENU_COLUMN_MM * 96) / 25.4;
+      const laid: MenuBlock[][][] = [];
+      let page: MenuBlock[][] = [[], []];
+      let column = 0;
+      let used = 0;
+      blocks.forEach((block, index) => {
+        // A heading keeps its first item with it.
+        const need = block.kind === "section" && index + 1 < blocks.length ? heights[index] + heights[index + 1] : heights[index];
+        if (used > 0 && used + need > limit) {
+          column += 1;
+          used = 0;
+          if (column > 1) {
+            laid.push(page);
+            page = [[], []];
+            column = 0;
+          }
+        }
+        page[column].push(block);
+        used += heights[index];
+      });
+      laid.push(page);
+      setPages(laid);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [blocks]);
+
+  const host = door.url.replace(/^https?:\/\//, "").replace(/\/$/, "");
+  const contact = [door.card?.address, door.contact.phone, host].filter(Boolean).join("  ·  ");
+  const pay = door.pay && (door.pay.till || door.pay.paybill)
+    ? door.pay.till ? `Buy Goods till ${door.pay.till}` : `Paybill ${door.pay.paybill}${door.pay.account ? `, account ${door.pay.account}` : ""}`
+    : null;
+  const title = menu.title && menu.title !== "Browse Menu" ? menu.title.replace(/^Browse\s+/i, "") : "Menu";
+  const block = (entry: MenuBlock) => {
+    if (entry.kind === "section") return <div className="mb mb-section" key={entry.key}><h2>{entry.title}</h2><i aria-hidden="true" /></div>;
+    if (entry.kind === "item") {
+      const { item } = entry;
+      const sizes = item.variants.filter((variant) => variant.label);
+      return (
+        <div className="mb mb-item" key={entry.key}>
+          <p className="mi-line"><span className="mi-name">{item.name}</span>{!sizes.length && item.price ? <><i className="mi-leader" aria-hidden="true" /><span className="mi-price">{money(item.price)}</span></> : null}</p>
+          {item.description ? <p className="mi-desc">{item.description}</p> : null}
+          {sizes.length ? <p className="mi-sizes">{sizes.map((size, index) => <span key={index}>{size.label}{size.price ? <b>{money(size.price)}</b> : null}</span>)}</p> : null}
+        </div>
+      );
+    }
+    return (
+      <div className="mb mb-close" key={entry.key}>
+        <i className="ps-rule" aria-hidden="true" />
+        <div className="mc-code"><img className="print-qr" src={svgUri(door.qr_svg)} alt="" /><span className="ps-call">Scan for the live menu</span></div>
+        <p className="mc-line">{chat ? `Today's menu, what's on, and ${door.assistant} to answer anything, day or night.` : "Today's menu and what's on, on your phone."}</p>
+        {pay ? <p className="mc-pay"><span className="ps-offer-label">Pay with M-Pesa</span><span>{pay}</span>{door.pay?.name ? <span className="mc-pay-name">Shows as {door.pay.name}</span> : null}</p> : null}
+        <p className="mc-powered">Powered by Bila Matata</p>
+      </div>
+    );
+  };
+  return (
+    <>
+      <section className="menu-page menu-cover">
+        <p className="mc-eyebrow">{door.tagline ?? ""}</p>
+        <div className="mc-center">
+          <span className={`ps-logo mc-logo${door.logo_url ? "" : " letters"}`}>{door.logo_url ? <img src={door.logo_url} alt="" onLoad={(event) => void seatLogo(event.currentTarget)} /> : lettersOf(door.name)}</span>
+          <p className="mc-name">{door.name}</p>
+          <i className="ps-rule" aria-hidden="true" />
+          <p className="mc-title">{title}</p>
+        </div>
+        <p className="mc-foot">{contact}</p>
+      </section>
+      {(pages ?? []).map((page, number) => (
+        <section className="menu-page" key={number}>
+          <header className="menu-head"><span>{door.name}</span><i aria-hidden="true" /><span>{title}</span></header>
+          <div className="menu-body">{page.map((column, index) => <div className="menu-col" key={index}>{column.map(block)}</div>)}</div>
+          <footer className="menu-foot"><span>{note}</span><span className="menu-number">{number + 2}</span><span>{host}</span></footer>
+        </section>
+      ))}
+      {pages ? null : <div className="menu-measure" ref={measure}>{blocks.map(block)}</div>}
+    </>
   );
 }

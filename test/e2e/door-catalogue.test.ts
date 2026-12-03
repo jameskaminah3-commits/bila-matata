@@ -268,6 +268,23 @@ test("a numbered stay poster counts from its first scan; once the team notes whe
   assert.deepEqual((await staff("palm", "GET", "/front-door")).body.stays, [], "another business sees none of it");
 });
 
+test("the downloaded menu has every section and item as the menu stands, and only for the business's own team", async () => {
+  const menu = await staff("kibanda", "GET", "/front-door/menu");
+  assert.equal(menu.status, 200, JSON.stringify(menu.body));
+  assert.equal(menu.body.title, "Browse Menu");
+  assert.deepEqual(menu.body.sections.slice(0, 2), ["Food", "Gins"], "in the menu's own order");
+  const names = menu.body.items.map((item: { name: string }) => item.name);
+  assert.ok(names.includes("Masala chips") && names.includes("Mandazi"));
+  assert.ok(names.includes("Tanqueray & tonic"), "an item out of stock today is still on the printed menu");
+  const chips = menu.body.items.find((item: { name: string }) => item.name === "Masala chips");
+  assert.equal(chips.description, "Crispy, with our own pili pili");
+  assert.match(chips.price, /350/);
+  assert.equal(chips.section, "Food");
+  // Another business's team can't read it.
+  const other = await api("GET", "/v1/staff/businesses/kibanda/front-door/menu", undefined, tokens.palm);
+  assert.ok(other.status === 403 || other.status === 404, String(other.status));
+});
+
 test("without a spot, delivery rules apply as before; and the page without one clears it", async () => {
   const { say, sessionId } = await chat("Room 3");
   // The page sends spot: null when its link has none: the earlier table no longer applies.

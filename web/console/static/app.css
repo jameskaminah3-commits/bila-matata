@@ -606,9 +606,9 @@ table.lines tr.total th, table.lines tr.total td { font-weight: 700; border-top:
 /* A stay's poster: full-bleed A4 (its own page, no margin), a clean editorial layout. Matte charcoal
    #111111 with ivory type and the venue's own colour as the accent (or ivory paper, the colour
    deepened); one hairline frame in that colour; nothing ornamental. Type sizes in px are CSS pixels (1/96 inch), so they print true. */
-.print-root.stays { width: 210mm; --print-text: "Print Text", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
-.print-root.stays.look-lounge { --print-surface: #111111; --print-ink: #f4eee2; --print-muted: #aaa292; --ps-card: rgba(255, 255, 255, .035); color-scheme: dark; }
-.print-root.stays.look-ivory { --print-surface: #f8f4ec; --print-ink: #15120d; --print-muted: #6a604f; --ps-card: rgba(0, 0, 0, .025); }
+.print-root.stays, .print-root.menu { width: 210mm; --print-text: "Print Text", Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.print-root.stays.look-lounge, .print-root.menu.look-lounge { --print-surface: #111111; --print-ink: #f4eee2; --print-muted: #aaa292; --ps-card: rgba(255, 255, 255, .035); color-scheme: dark; }
+.print-root.stays.look-ivory, .print-root.menu.look-ivory { --print-surface: #f8f4ec; --print-ink: #15120d; --print-muted: #6a604f; --ps-card: rgba(0, 0, 0, .025); }
 .print-stay { page: stay-poster; position: relative; width: 210mm; height: 297mm; overflow: hidden; display: flex; flex-direction: column; align-items: center; text-align: center;
   padding: 21mm 22mm 15mm; box-sizing: border-box; background: var(--print-surface); font-family: var(--print-text); color: var(--print-ink); break-inside: avoid; page-break-inside: avoid; }
 .print-stay + .print-stay { break-before: page; page-break-before: always; }
@@ -645,6 +645,51 @@ table.lines tr.total th, table.lines tr.total td { font-weight: 700; border-top:
 .ps-foot { flex: none; width: 100%; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 4mm; margin-top: calc(9mm * var(--ps-fit, 1)); font-size: 9px; letter-spacing: .06em; color: var(--print-muted); text-align: left; }
 .ps-foot > :last-child { text-align: right; }
 .ps-no { font-weight: 700; letter-spacing: .2em; color: var(--print-accent); text-align: center; }
+/* The downloaded menu: a cover, then A4 pages of two columns (laid out by measuring), in the stay poster's
+   language: matte charcoal (or ivory), ivory type, the venue's colour, one hairline frame, its own lettering. */
+.menu-page { page: stay-poster; position: relative; width: 210mm; height: 297mm; overflow: hidden; box-sizing: border-box; display: flex; flex-direction: column;
+  padding: 17mm 20mm 13mm; background: var(--print-surface); color: var(--print-ink); font-family: var(--print-text); break-inside: avoid; page-break-inside: avoid; }
+.menu-page + .menu-page { break-before: page; page-break-before: always; }
+.menu-page::before { content: ""; position: absolute; inset: 9mm; border: 1px solid var(--print-accent); border-radius: 1.5mm; opacity: .5; pointer-events: none; }
+.menu-head { flex: none; height: 8mm; display: flex; align-items: center; justify-content: center; gap: 4mm; font-size: 9px; font-weight: 600; letter-spacing: .32em; text-transform: uppercase; color: var(--print-accent); }
+.menu-head i { width: 1.5mm; height: 1.5mm; transform: rotate(45deg); background: var(--print-accent); }
+.menu-body { flex: none; height: 241mm; margin-top: 4mm; display: grid; grid-template-columns: 1fr 1fr; gap: 0 12mm; overflow: hidden; }
+.menu-col { min-width: 0; }
+.menu-foot { margin-top: auto; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 4mm; font-size: 8.5px; letter-spacing: .08em; color: var(--print-muted); }
+.menu-foot > :last-child { text-align: right; }
+.menu-number { color: var(--print-accent); font-weight: 700; letter-spacing: .2em; }
+.menu-measure { position: absolute; left: 0; top: 0; width: 79mm; visibility: hidden; }
+.mb { padding-bottom: 5.2mm; break-inside: avoid; }
+.mb-section { padding-top: 1.5mm; padding-bottom: 5mm; }
+.mb-section h2 { margin: 0; font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: 6.6mm; line-height: 1.1; color: var(--print-accent); text-wrap: balance; }
+.mb-section i { display: block; width: 12mm; height: 1px; margin-top: 2.4mm; background: var(--print-accent); }
+/* A name that wraps has its price level with its last line, the leader running up to it. */
+.mi-line { display: flex; align-items: baseline; align-items: last baseline; gap: 2.4mm; }
+.mi-name { flex: 0 1 auto; min-width: 0; font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: 4.2mm; line-height: 1.25; color: var(--print-ink); }
+.mi-leader { flex: 1 1 4mm; min-width: 4mm; align-self: flex-end; margin-bottom: 1.1mm; border-bottom: 1px dotted var(--print-accent); opacity: .55; }
+.mi-price { flex: none; font-size: 3.8mm; font-weight: 600; color: var(--print-accent); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mi-desc { margin-top: 1.3mm !important; font-size: 3.05mm; line-height: 1.45; color: var(--print-muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.mi-sizes { margin-top: 1.4mm !important; display: flex; flex-wrap: wrap; gap: 1mm 5mm; font-size: 3.15mm; color: var(--print-ink); }
+.mi-sizes b { margin-left: 1.6mm; font-weight: 600; color: var(--print-accent); font-variant-numeric: tabular-nums; }
+.mb-close { padding-top: 3mm; display: flex; flex-direction: column; align-items: center; gap: 4mm; text-align: center; }
+/* Alone in its column, the closing panel sits in the middle of it, with no rule above. */
+.menu-col:has(> .mb-close:first-child) { display: flex; flex-direction: column; justify-content: center; }
+.menu-col > .mb-close:first-child .ps-rule { display: none; }
+.mc-code { display: flex; flex-direction: column; align-items: center; gap: 2.6mm; padding: 4mm 4mm 3.6mm; border-radius: 2mm; background: #ffffff; }
+.mc-code .print-qr { width: 36mm; height: 36mm; }
+.mc-line { max-width: 70mm; font-size: 3.15mm; line-height: 1.5; color: var(--print-muted); text-wrap: balance; }
+.mc-pay { display: grid; gap: 1mm; padding: 3.2mm 5mm; border: 1px solid var(--print-accent); border-radius: 1.5mm; font-size: 3.3mm; color: var(--print-ink); }
+.mc-pay-name { font-size: 2.9mm; color: var(--print-muted); }
+.mc-powered { font-size: 8.5px; letter-spacing: .06em; color: var(--print-muted); }
+.menu-cover { align-items: center; justify-content: space-between; text-align: center; padding: 24mm 24mm 22mm; }
+.mc-eyebrow { min-height: 4mm; font-size: 10px; font-weight: 600; letter-spacing: .32em; text-transform: uppercase; color: var(--print-accent); max-width: 150mm; line-height: 1.6; }
+.mc-center { display: flex; flex-direction: column; align-items: center; }
+.print-root .mc-logo { width: 30mm; height: 30mm; margin-top: 0; border-radius: 4mm; }
+.mc-logo.letters { font-size: 12mm; }
+.mc-name { margin-top: 11mm !important; font-family: var(--print-display); font-weight: var(--print-display-weight, 700); font-synthesis: none; font-size: 15mm; line-height: 1.05; color: var(--print-ink); text-wrap: balance; max-width: 160mm; }
+.mc-center .ps-rule { margin-top: 9mm; }
+.mc-title { margin-top: 8mm !important; font-size: 13px; font-weight: 600; letter-spacing: .55em; text-indent: .55em; text-transform: uppercase; color: var(--print-accent); }
+.mc-foot { font-size: 9.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--print-muted); max-width: 160mm; line-height: 1.7; }
 /* The live preview beside the form: the same page, scaled to fit. */
 .stays-layout { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 24px; align-items: start; }
 .stays-main { min-width: 0; }
