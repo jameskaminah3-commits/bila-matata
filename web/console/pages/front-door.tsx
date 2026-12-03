@@ -183,9 +183,13 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
     if (!sheet) return;
     // A downloaded menu is named for the venue ("Tapas Gold — Menu.pdf").
     const title = document.title;
+    // The paper for this print, set for the whole document while it prints: not every browser honours named pages,
+    // and a print-shop sheet on A4 would spill across two pages.
+    const restorePage = setPrintPage(sheet === "menu" ? (menuShop ? "size: 234mm 321mm; margin: 0" : "size: A4 portrait; margin: 0") : sheet === "stays" ? "size: A4 portrait; margin: 0" : null);
     if (sheet === "menu" && door) document.title = `${door.name} — Menu${menuShop ? " (print shop, 3 mm bleed)" : ""}`;
     const done = () => {
       document.title = title;
+      restorePage();
       setSheet(null);
       setNumbered(null);
       setStayPosters(null);
@@ -209,6 +213,7 @@ export function FrontDoor(props: { businessId: string; role: Role }) {
     return () => {
       cancelled = true;
       document.title = title;
+      restorePage();
       window.removeEventListener("afterprint", done);
     };
   }, [sheet]);
@@ -614,6 +619,41 @@ export function captionFor(browse: string | null, kind: string | undefined, chat
   if (browse === "Rooms & Rates") return "Scan for rooms";
   if (browse === "Services & Prices") return "Scan for prices";
   return chat ? "Scan to chat" : "Scan to view";
+}
+
+/**
+ * Sets the paper for one print (an @page rule for the whole document), and
+ * returns how to put it back. Named pages set it too, but some browsers
+ * ignore them and print on A4 with margins, splitting a larger sheet.
+ */
+function setPrintPage(rule: string | null): () => void {
+  if (!rule) return () => undefined;
+  try {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(`@page { ${rule} }`);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    return () => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((entry) => entry !== sheet);
+    };
+  } catch {
+    // An older browser: the rule goes into the page's own stylesheet for the print.
+    const own = Array.from(document.styleSheets).find((entry) => {
+      try {
+        return Boolean(entry.cssRules) && Boolean(entry.href?.includes("app.css"));
+      } catch {
+        return false;
+      }
+    });
+    if (!own) return () => undefined;
+    const index = own.insertRule(`@page { ${rule} }`, own.cssRules.length);
+    return () => {
+      try {
+        own.deleteRule(index);
+      } catch {
+        // Already gone.
+      }
+    };
+  }
 }
 
 /**
