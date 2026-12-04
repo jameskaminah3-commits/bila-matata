@@ -913,6 +913,12 @@ table.lines tr.total th, table.lines tr.total td { font-weight: 700; border-top:
 .photo-preview { width: 96px; height: 96px; border-radius: 12px; object-fit: cover; background: var(--surface-2); flex: none; }
 .photo-preview.empty { display: grid; place-items: center; color: var(--muted, inherit); border: 1px dashed var(--line); }
 .photo-preview.wide { width: 100%; height: auto; max-height: 320px; object-fit: contain; }
+.kept-pictures input[type=search] { max-width: 320px; }
+.kept-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; max-height: 340px; overflow-y: auto; }
+.kept-pick { display: grid; gap: 4px; padding: 6px; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; cursor: pointer; min-width: 0; font: inherit; color: inherit; }
+.kept-pick:hover:not(:disabled), .kept-pick:focus-visible { border-color: var(--brand); }
+.kept-pick img, .kept-wait { width: 100%; aspect-ratio: 1; border-radius: 8px; object-fit: cover; background: var(--surface-2); display: block; }
+.kept-name { font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; }
 .photo-button { justify-self: start; }
 .more-details > summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
 .more-details[open] > summary { margin-bottom: 8px; }

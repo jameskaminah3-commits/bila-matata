@@ -9,7 +9,7 @@
 // that's out.
 
 import { useEffect, useRef, useState } from "react";
-import { api, apiUpload, businessPath } from "../api.ts";
+import { api, apiFile, apiUpload, businessPath } from "../api.ts";
 import { bannerPhoto, shrinkPhoto, squarePhoto } from "../photo.ts";
 import { atLeast, type Role } from "../types.ts";
 import { Button, Empty, ErrorLine, Field, Icon, Message, Modal, useAction, useLoad } from "../ui.tsx";
@@ -20,6 +20,8 @@ type PriceItem = {
   currency: "KES" | "USD"; unit: string | null; status: "active" | "hidden"; sort_order: number; price_display: string;
   available: boolean; stock: number | null; source: "manual" | "feed"; url: string | null; image_url: string | null; picture_url: string | null;
 };
+type KeptPicture = { id: string; name: string; section: string | null; kept_at: string; in_use: boolean };
+type Library = { pictures: KeptPicture[]; fits: number };
 type Feed = { url: string; daily: boolean; last_read_at: string | null; last_items: number; last_skipped: number; last_error: string | null };
 type Parsed = { items: Array<{ section: string | null; name: string; description: string | null; price: string; price_max: string | null; currency: "KES" | "USD"; unit: string | null }>; problems: Array<{ line: number; text: string; reason: string }> };
 
@@ -54,6 +56,7 @@ export function PricesPage(props: { businessId: string; role: Role; businessType
           {items.length > 1 ? <Button kind="ghost" onClick={() => setArranging(true)}><Icon name="up" size={15} /> Arrange the order</Button> : null}
         </div>
       ) : null}
+      {manager ? <PicturesBack businessId={props.businessId} items={items.length} onRestored={async (text) => { action.setMessage({ kind: "success", text }); await list.reload(); }} /> : null}
       {manager && items.length > 0 ? <MenuAssistant businessId={props.businessId} menu={props.kind === "restaurant" || props.menuOnly === true} onChanged={() => void list.reload()} /> : null}
       {manager && !props.menuOnly ? <FeedCard businessId={props.businessId} onChanged={() => void list.reload()} /> : null}
       <ErrorLine error={list.error} />
@@ -189,6 +192,8 @@ function ItemEditor(props: { businessId: string; item: PriceItem | null; section
   const [photo, setPhoto] = useState<File | null>(null);
   const [preview, setPreview] = useState<string | null>(props.item?.picture_url ?? null);
   const [removePhoto, setRemovePhoto] = useState(false);
+  const [kept, setKept] = useState<string | null>(null);
+  const [choosing, setChoosing] = useState(false);
   const set = (key: keyof typeof form, value: string) => setForm({ ...form, [key]: value });
   const action = useAction();
   const more = Boolean(props.item && (props.item.section || props.item.description || props.item.unit || props.item.price_max !== null || props.item.status === "hidden" || props.item.currency !== "KES"));
@@ -203,6 +208,7 @@ function ItemEditor(props: { businessId: string; item: PriceItem | null; section
             let saved = await api<{ item: PriceItem }>(props.item ? "PATCH" : "POST", businessPath(props.businessId, props.item ? `/price-list/${props.item.id}` : "/price-list"), body);
             // The photo is kept in the database once the item exists.
             if (photo) saved = await apiUpload<{ item: PriceItem }>("PUT", businessPath(props.businessId, `/price-list/${saved.item.id}/picture`), photo);
+            else if (kept) saved = await api<{ item: PriceItem }>("POST", businessPath(props.businessId, `/price-list/${saved.item.id}/picture/from-library`), { id: kept });
             else if (removePhoto && props.item?.picture_url) saved = await api<{ item: PriceItem }>("DELETE", businessPath(props.businessId, `/price-list/${saved.item.id}/picture`));
             props.onSaved(`Saved "${saved.item.name}": ${saved.item.price_display}.`);
           });
@@ -220,15 +226,24 @@ function ItemEditor(props: { businessId: string; item: PriceItem | null; section
                 void action.run(async () => {
                   const ready = await squarePhoto(file);
                   setPhoto(ready);
+                  setKept(null);
                   setRemovePhoto(false);
                   setPreview(URL.createObjectURL(ready));
                 });
               }} />
             </label>
-            {preview && !removePhoto ? <Button small kind="ghost" onClick={() => { setPhoto(null); setRemovePhoto(true); }}>Remove the photo</Button> : null}
+            <Button small kind="ghost" onClick={() => setChoosing(!choosing)}>{choosing ? "Close earlier pictures" : "Choose from earlier pictures"}</Button>
+            {preview && !removePhoto ? <Button small kind="ghost" onClick={() => { setPhoto(null); setKept(null); setRemovePhoto(true); }}>Remove the photo</Button> : null}
             <span className="muted small">Customers who ask to see it get this photo.</span>
           </div>
         </div>
+        {choosing ? (
+          <KeptPictures
+            businessId={props.businessId}
+            name={form.name}
+            onPick={(id, url) => { setKept(id); setPhoto(null); setRemovePhoto(false); setPreview(url); setChoosing(false); }}
+          />
+        ) : null}
         <Field label="Name"><input required maxLength={120} value={form.name} onChange={(event) => set("name", event.target.value)} placeholder="Sukuma wiki, Box braids, Cooking oil 20L" /></Field>
         <div className="form-row">
           <Field label={`Price (${form.currency === "USD" ? "US$" : "KSh"})`} hint="0 for free."><input required inputMode="decimal" value={form.price} onChange={(event) => set("price", event.target.value)} placeholder="350" /></Field>
@@ -264,6 +279,75 @@ function ItemEditor(props: { businessId: string; item: PriceItem | null; section
         <div className="actions"><Button onClick={props.onClose}>Cancel</Button><Button kind="primary" type="submit" busy={action.busy}>Save</Button></div>
       </form>
     </Modal>
+  );
+}
+
+/** Earlier pictures (src/prices/library.ts): the closest names first; a few load at a time. */
+function KeptPictures(props: { businessId: string; name: string; onPick: (id: string, url: string) => void }) {
+  const library = useLoad(() => api<Library>("GET", businessPath(props.businessId, "/picture-library")), [props.businessId]);
+  const [search, setSearch] = useState("");
+  const [shown, setShown] = useState(12);
+  const [thumbs, setThumbs] = useState<Record<string, string>>({});
+  const words = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter(Boolean);
+  const query = search.trim() || props.name;
+  const wanted = words(query);
+  const score = (picture: KeptPicture) => { const have = new Set(words(picture.name)); return wanted.filter((w) => have.has(w)).length; };
+  const all = list(library.data?.pictures ?? []);
+  function list(pictures: KeptPicture[]) {
+    const scored = pictures.map((picture, index) => ({ picture, index, score: score(picture) }));
+    const matching = search.trim() ? scored.filter((s) => s.score > 0) : scored;
+    return matching.sort((a, b) => b.score - a.score || a.index - b.index).map((s) => s.picture);
+  }
+  const visible = all.slice(0, shown);
+  const key = visible.map((p) => p.id).join(",");
+  useEffect(() => {
+    let live = true;
+    for (const picture of visible) {
+      if (thumbs[picture.id]) continue;
+      void apiFile(businessPath(props.businessId, `/picture-library/${picture.id}`)).then((file) => { if (live) setThumbs((t) => ({ ...t, [picture.id]: file.url })); }, () => undefined);
+    }
+    return () => { live = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  if (library.error) return <ErrorLine error={library.error} />;
+  if (!library.data) return <p className="muted small">Loading earlier pictures…</p>;
+  if (library.data.pictures.length === 0) return <p className="muted small">No earlier pictures yet. When an item with a photo is removed, or its photo is changed, the photo is kept here for 6 months.</p>;
+  return (
+    <div className="kept-pictures stack-tight">
+      <input type="search" aria-label="Find an earlier picture" placeholder="Find by name" value={search} onChange={(event) => { setSearch(event.target.value); setShown(12); }} />
+      {all.length === 0 ? <p className="muted small">No earlier picture has that name.</p> : null}
+      <div className="kept-grid">
+        {visible.map((picture) => (
+          <button key={picture.id} type="button" className="kept-pick" disabled={!thumbs[picture.id]} onClick={() => thumbs[picture.id] && props.onPick(picture.id, thumbs[picture.id])}>
+            {thumbs[picture.id] ? <img src={thumbs[picture.id]} alt="" /> : <span className="kept-wait" aria-hidden="true" />}
+            <span className="kept-name">{picture.name}</span>
+            <span className="muted small">{picture.in_use ? "In use" : `Kept ${timeAgo(picture.kept_at)}`}</span>
+          </button>
+        ))}
+      </div>
+      {all.length > shown ? <Button small kind="ghost" onClick={() => setShown(shown + 12)}>Show more ({all.length - shown} left)</Button> : null}
+    </div>
+  );
+}
+
+/** After items were removed and added again: their earlier pictures go back on items with the same name. */
+function PicturesBack(props: { businessId: string; items: number; onRestored: (message: string) => Promise<void> }) {
+  const library = useLoad(() => api<Library>("GET", businessPath(props.businessId, "/picture-library")), [props.businessId, props.items]);
+  const action = useAction();
+  const fits = library.data?.fits ?? 0;
+  if (!fits) return null;
+  return (
+    <section className="card stack-tight">
+      <p><strong>{fits === 1 ? "1 item has no photo" : `${fits} items have no photo`}, but an earlier picture with the same name was kept.</strong> Put them back in one go; you can change any of them after.</p>
+      <Message message={action.message} />
+      <div className="actions">
+        <Button kind="primary" busy={action.busy} onClick={() => void action.run(async () => {
+          const done = await api<{ restored: number }>("POST", businessPath(props.businessId, "/picture-library/restore"));
+          await props.onRestored(done.restored === 1 ? "1 picture is back." : `${done.restored} pictures are back.`);
+          await library.reload();
+        })}>Put the pictures back</Button>
+      </div>
+    </section>
   );
 }
 

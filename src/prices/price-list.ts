@@ -12,6 +12,7 @@
 import { and, asc, eq, sql } from "drizzle-orm";
 import { formatMoney, toMinor } from "../booking/money.ts";
 import { bookingCurrencies, priceItems, type BookingCurrency, type PriceItem } from "../db/schema.ts";
+import { putPicturesBack } from "./library.ts";
 import { inBusiness } from "../db/tenant.ts";
 import { itemPictureUrl } from "./images.ts";
 
@@ -286,7 +287,7 @@ export async function deletePriceItem(businessId: string, id: string): Promise<b
  * the same section and name as one already listed replaces its price. With
  * replace, the list becomes exactly these items.
  */
-export async function importPriceItems(businessId: string, values: PriceItemValues[], options: { replace: boolean; userId: string | null }): Promise<{ added: number; updated: number; removed: number }> {
+export async function importPriceItems(businessId: string, values: PriceItemValues[], options: { replace: boolean; userId: string | null }): Promise<{ added: number; updated: number; removed: number; pictures: number }> {
   return inBusiness(async (db, client) => {
     let removed = 0;
     // Replacing the list replaces what the team typed; items from the business's own feed stay.
@@ -308,7 +309,19 @@ export async function importPriceItems(businessId: string, values: PriceItemValu
       else updated += 1;
     }
     if (count + added > MAX_PRICE_ITEMS) throw new PriceListFull();
-    return { added, updated, removed };
+    // The removed items' photos were kept (migration 0051): each goes back on the new item with the same name.
+    // Never at the list's cost: if putting them back fails, the new list is still saved.
+    let pictures = 0;
+    if (options.replace) {
+      await client.query("savepoint pictures_back");
+      try {
+        pictures = await putPicturesBack(client, businessId, options.userId);
+        await client.query("release savepoint pictures_back");
+      } catch {
+        await client.query("rollback to savepoint pictures_back");
+      }
+    }
+    return { added, updated, removed, pictures };
   }, businessId);
 }
 

@@ -98,3 +98,19 @@ test("Zaina finds the items a question is about: the name counts most", () => {
   assert.deepEqual(matchPriceItems(items, "juice").map((entry) => entry.name), ["Dinner buffet"]);
   assert.deepEqual(matchPriceItems(items, "how much"), []);
 });
+
+test("earlier pictures match by name: the same name first, then without its size; the same section breaks a tie", async () => {
+  const { matchPictures, pictureBase, pictureKey } = await import("../../src/prices/library.ts");
+  assert.equal(pictureKey("  Café  Latte! "), "cafe latte");
+  assert.equal(pictureBase("Mojito (Jug)"), "mojito");
+  const kept = [
+    { id: "k1", name: "Mojito (Glass)", section: "Cocktails" },
+    { id: "k2", name: "Chips Masala", section: "Kids" },
+    { id: "k3", name: "chips masala", section: "Sides" },
+  ];
+  assert.deepEqual(matchPictures([
+    { id: "a", name: "Mojito (Jug)", section: "Cocktails" },
+    { id: "b", name: "Chips  Masala", section: "Sides" },
+    { id: "c", name: "Pilau", section: null },
+  ], kept), [{ itemId: "a", pictureId: "k1" }, { itemId: "b", pictureId: "k3" }]);
+});

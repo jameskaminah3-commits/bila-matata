@@ -27,6 +27,12 @@
 //   PUT    …/price-list/:itemId/picture (the photo as the body) manager  its picture, kept in the database
 //   DELETE …/price-list/:itemId/picture                       manager  remove it
 //   GET    /catalogue/:business/:itemId                       public   the picture, for the link Zaina sends
+//   POST   …/price-list/:itemId/picture/from-library { id }   manager  an earlier picture on this item
+//   GET    /v1/staff/businesses/:businessId/picture-library   viewer   earlier pictures (removed items', changed
+//                                                                      photos), and how many fit items by name
+//   GET    …/picture-library/:pictureId                       viewer   one of them (staff only, never public)
+//   POST   …/picture-library/restore                          manager  each item without a photo gets the earlier
+//                                                                      one with the same name
 //
 // Items also say whether they're in stock (available), may link to their page (url), and
 // have a picture (picture_url: uploaded here, or image_url from the business's own feed).
@@ -39,6 +45,7 @@ import type { CatalogueFeed } from "../db/schema.ts";
 import { consumeLimits } from "../gateway/rate-limit.ts";
 import { refreshFeed } from "./feed.ts";
 import { checkItemPicture, ITEM_PICTURE_MAX_BYTES, readItemPicture, removeItemPicture, saveItemPicture } from "./images.ts";
+import { listKeptPictures, readKeptPicture, restoreKeptPictures, useKeptPicture } from "./library.ts";
 import { readSectionPicture, removeSectionPicture, saveSectionPicture, sectionPictureUrls } from "./section-images.ts";
 import { sniffImage } from "../brand/assets.ts";
 import { refusedThinking, thinkingConfigFor, type EngineOptions } from "../engine/agent.ts";
@@ -177,6 +184,31 @@ export function registerPriceListRoutes(app: Express, secret: string, engine?: E
     const item = await getPriceItem(businessId, String(req.params.itemId));
     if (!item) return res.status(404).json({ error: "not_found" });
     res.json({ item: publicPriceItem(item) });
+  }));
+
+  // ── Earlier pictures (library.ts): photos of removed items, or ones that were changed, for the team only ──
+  const library = "/v1/staff/businesses/:businessId/picture-library";
+  app.get(library, staff, requireBusinessRole("viewer"), handle(async (_req, res, businessId) => {
+    const { pictures, fits } = await listKeptPictures(businessId);
+    res.json({ pictures: pictures.map((p) => ({ id: p.id, name: p.name, section: p.section, kept_at: p.keptAt, in_use: p.inUse })), fits });
+  }));
+  app.get(`${library}/:pictureId`, staff, requireBusinessRole("viewer"), handle(async (req, res, businessId) => {
+    const picture = await readKeptPicture(businessId, String(req.params.pictureId));
+    if (!picture) return res.status(404).json({ error: "not_found" });
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.type(picture.contentType).send(picture.bytes);
+  }));
+  // Each item without a photo gets the earlier one with the same name.
+  app.post(`${library}/restore`, staff, requireBusinessRole("manager"), handle(async (_req, res, businessId, userId) => {
+    const restored = await restoreKeptPictures(businessId, userId);
+    res.json({ restored, items: (await listPriceItems(businessId)).map(publicPriceItem) });
+  }));
+  app.post(`${base}/:itemId/picture/from-library`, staff, requireBusinessRole("manager"), priceListBody, handle(async (req, res, businessId, userId) => {
+    const pictureId = typeof req.body?.id === "string" ? req.body.id : "";
+    if (!(await useKeptPicture(businessId, String(req.params.itemId), pictureId, userId))) return res.status(404).json({ error: "not_found" });
+    const item = await getPriceItem(businessId, String(req.params.itemId));
+    res.json({ item: item && publicPriceItem(item) });
   }));
 
   // ── The business's own product feed (feed.ts) ──

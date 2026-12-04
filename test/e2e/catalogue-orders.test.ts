@@ -234,6 +234,67 @@ test("pictures: a photo the team uploads is kept in the database, and Zaina shar
   await staff("duka", "DELETE", "/price-list/feed");
 });
 
+test("earlier pictures: replacing the list keeps each photo and puts it back on the item with the same name; only the business's own team sees them", async () => {
+  const created = await api("POST", "/v1/platform/businesses", { id: "mama", name: "Mama Grill", tier: "full", business_type: "restaurant", allowed_origins: ["https://mama.example"], owner: { email: "mama@example.com", name: "Owner", password: PASSWORD } }, ops);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  tokens.mama = await login("mama@example.com");
+  const add = async (name: string, section: string | null) => (await staff("mama", "POST", "/price-list", { name, price: "300", section })).body.item;
+  const tusker = await add("Tusker (Bottle)", "Drinks");
+  const chips = await add("Chips Masala", "Food");
+  const samosa = await add("Samosa", "Food");
+  assert.equal((await upload("mama", `/price-list/${tusker.id}/picture`, PNG("tusker"))).status, 200);
+  assert.equal((await upload("mama", `/price-list/${chips.id}/picture`, PNG("chips"))).status, 200);
+  assert.equal((await upload("mama", `/price-list/${samosa.id}/picture`, PNG("samosa-1"))).status, 200);
+  assert.equal((await upload("mama", `/price-list/${samosa.id}/picture`, PNG("samosa-2"))).status, 200, "a changed photo: the first is kept");
+  const kept = (await staff("mama", "GET", "/picture-library")).body;
+  assert.deepEqual(kept.pictures.map((p: any) => [p.name, p.in_use]), [["Samosa", false]]);
+  assert.equal(kept.fits, 0);
+
+  // The whole list replaced: the same names (any case, another size) get their photos back.
+  const replaced = (await staff("mama", "POST", "/price-list/import", { replace: true, items: [
+    { name: "chips  masala", price: "350", section: "Food" },
+    { name: "Tusker (Can)", price: "300", section: "Drinks" },
+    { name: "Pilau", price: "500", section: "Food" },
+  ] })).body;
+  assert.equal(replaced.removed, 3);
+  assert.equal(replaced.pictures, 2);
+  const now = new Map((replaced.items as any[]).map((item) => [item.name, item]));
+  assert.equal(now.get("Pilau").picture_url, null);
+  const back = await fetch(`${BASE}${now.get("chips  masala")?.picture_url ?? now.get("chips masala").picture_url}`);
+  assert.equal(back.status, 200);
+  assert.ok(Buffer.from(await back.arrayBuffer()).equals(PNG("chips")), "the very same photo");
+  assert.ok(now.get("Tusker (Can)").picture_url);
+  const library = (await staff("mama", "GET", "/picture-library")).body;
+  assert.deepEqual(library.pictures.map((p: any) => p.name).sort(), ["Chips Masala", "Samosa", "Samosa", "Tusker (Bottle)"]);
+  assert.equal(library.pictures.filter((p: any) => p.in_use).length, 2);
+
+  // One chosen for an item, by the team.
+  const samosa2 = library.pictures.find((p: any) => p.name === "Samosa" && !p.in_use);
+  const file = await fetch(`${BASE}/v1/staff/businesses/mama/picture-library/${samosa2.id}`, { headers: { authorization: `Bearer ${tokens.mama}`, "x-zaina-console": "1" } });
+  assert.equal(file.status, 200, await file.clone().text());
+  assert.match(file.headers.get("content-type") ?? "", /^image\/png/);
+  const pilau = now.get("Pilau");
+  const chosen = await staff("mama", "POST", `/price-list/${pilau.id}/picture/from-library`, { id: samosa2.id });
+  assert.equal(chosen.status, 200);
+  assert.ok(chosen.body.item.picture_url);
+
+  // Taken off by mistake: it's kept under the item's name and goes back in one go.
+  assert.equal((await upload("mama", `/price-list/${pilau.id}/picture`, Buffer.alloc(0), "DELETE")).status, 200);
+  assert.equal((await staff("mama", "GET", "/picture-library")).body.fits, 1);
+  const restored = await staff("mama", "POST", "/picture-library/restore");
+  assert.equal(restored.body.restored, 1);
+  assert.ok((restored.body.items as any[]).find((item) => item.name === "Pilau").picture_url);
+
+  // Another business sees none of it and can't use it, even by its id.
+  assert.deepEqual((await staff("happy", "GET", "/picture-library")).body.pictures, []);
+  assert.equal((await fetch(`${BASE}/v1/staff/businesses/happy/picture-library/${samosa2.id}`, { headers: { authorization: `Bearer ${tokens.happy}`, "x-zaina-console": "1" } })).status, 404);
+  const theirs = (await staff("happy", "POST", "/price-list", { name: "Samosa", price: "50" })).body.item;
+  assert.equal((await staff("happy", "POST", `/price-list/${theirs.id}/picture/from-library`, { id: samosa2.id })).status, 404);
+  assert.equal((await staff("happy", "POST", "/picture-library/restore")).body.restored, 0);
+  assert.ok([403, 404].includes((await staff("mama", "GET", "/picture-library", undefined, tokens.happy)).status));
+  await staff("happy", "DELETE", `/price-list/${theirs.id}`);
+});
+
 test("snap your price list: Zaina reads a photo of the board into items to check, and nothing is added until the owner says so", async () => {
   const board = "Mboga\nSukuma wiki — 20 per bunch\nTomatoes: 50 per kg\nMatunda\nAvocado 15";
   const read = await (await upload("duka", "/price-list/read-photo", PNG(`TEST-PRICES:${Buffer.from(board).toString("base64")}`), "POST")).json() as any;
