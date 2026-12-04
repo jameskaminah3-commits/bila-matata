@@ -6,6 +6,7 @@
 // name in lower case, and served at /catalogue/<business>/sections/<key>?v=<fingerprint>.
 
 import { createHash } from "node:crypto";
+import { readPicture } from "../db/picture-cache.ts";
 import { inBusiness } from "../db/tenant.ts";
 import type { BrandImageType } from "../brand/assets.ts";
 
@@ -26,9 +27,11 @@ export async function removeSectionPicture(businessId: string, section: string):
 }
 
 export async function readSectionPicture(businessId: string, key: string): Promise<{ contentType: string; bytes: Buffer; sha256: string } | null> {
-  const { rows } = await inBusiness((_db, client) => client.query<{ content_type: string; bytes: Buffer; sha256: string }>(
-    "select content_type, bytes, sha256 from catalogue_section_images where business_id = $1 and section_key = $2", [businessId, sectionKey(key)]), businessId);
-  return rows[0] ? { contentType: rows[0].content_type, bytes: rows[0].bytes, sha256: rows[0].sha256 } : null;
+  const args = [businessId, sectionKey(key)];
+  return inBusiness((_db, client) => readPicture(
+    async () => (await client.query<{ contentType: string; sha256: string }>(`select content_type as "contentType", sha256 from catalogue_section_images where business_id = $1 and section_key = $2`, args)).rows[0],
+    async () => (await client.query<{ bytes: Buffer }>("select bytes from catalogue_section_images where business_id = $1 and section_key = $2", args)).rows[0]?.bytes,
+  ), businessId);
 }
 
 /** Each section's picture address (same origin, pinned to its fingerprint), by section key. */

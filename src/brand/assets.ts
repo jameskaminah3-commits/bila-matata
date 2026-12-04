@@ -9,6 +9,7 @@
 // the upload claims; nothing that can carry script (SVG, HTML) is accepted.
 
 import { createHash } from "node:crypto";
+import { readPicture } from "../db/picture-cache.ts";
 import { inBusiness } from "../db/tenant.ts";
 
 export const BRAND_KINDS = ["logo", "cover"] as const;
@@ -58,11 +59,10 @@ export async function brandAssetsOf(businessId: string): Promise<BrandAssets> {
 
 /** One picture, to send to a browser. */
 export async function readBrandAsset(businessId: string, kind: BrandKind): Promise<(BrandAssetInfo & { bytes: Buffer }) | null> {
-  const rows = await inBusiness(async (_db, client) => (await client.query<BrandAssetInfo & { bytes: Buffer }>(
-    `select kind, content_type as "contentType", sha256, updated_at as "updatedAt", bytes from brand_assets where business_id = $1 and kind = $2`,
-    [businessId, kind],
-  )).rows, businessId);
-  return rows[0] ?? null;
+  return inBusiness((_db, client) => readPicture(
+    async () => (await client.query<BrandAssetInfo>(`select kind, content_type as "contentType", sha256, updated_at as "updatedAt" from brand_assets where business_id = $1 and kind = $2`, [businessId, kind])).rows[0],
+    async () => (await client.query<{ bytes: Buffer }>("select bytes from brand_assets where business_id = $1 and kind = $2", [businessId, kind])).rows[0]?.bytes,
+  ), businessId);
 }
 
 export async function saveBrandAsset(businessId: string, kind: BrandKind, image: { contentType: BrandImageType; bytes: Buffer }, updatedBy: string | null): Promise<BrandAssetInfo> {

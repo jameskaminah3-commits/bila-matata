@@ -10,6 +10,7 @@
 import { createHash } from "node:crypto";
 import { sniffImage, type BrandImageType } from "../brand/assets.ts";
 import type { PriceItem } from "../db/schema.ts";
+import { readPicture } from "../db/picture-cache.ts";
 import { inBusiness } from "../db/tenant.ts";
 
 /** Phones' photos are shrunk in the browser before upload; this is the most kept. */
@@ -48,10 +49,10 @@ export async function removeItemPicture(businessId: string, itemId: string): Pro
 
 export async function readItemPicture(businessId: string, itemId: string): Promise<{ contentType: string; bytes: Buffer; sha256: string } | null> {
   if (!/^[0-9a-f-]{36}$/i.test(itemId)) return null;
-  return inBusiness(async (_db, client) => {
-    const { rows } = await client.query<{ content_type: string; bytes: Buffer; sha256: string }>("select content_type, bytes, sha256 from catalogue_images where business_id = $1 and item_id = $2", [businessId, itemId]);
-    return rows[0] ? { contentType: rows[0].content_type, bytes: rows[0].bytes, sha256: rows[0].sha256 } : null;
-  }, businessId);
+  return inBusiness((_db, client) => readPicture(
+    async () => (await client.query<{ contentType: string; sha256: string }>(`select content_type as "contentType", sha256 from catalogue_images where business_id = $1 and item_id = $2`, [businessId, itemId])).rows[0],
+    async () => (await client.query<{ bytes: Buffer }>("select bytes from catalogue_images where business_id = $1 and item_id = $2", [businessId, itemId])).rows[0]?.bytes,
+  ), businessId);
 }
 
 /**
