@@ -31,6 +31,8 @@
 //   GET    /v1/staff/businesses/:businessId/picture-library   viewer   earlier pictures (removed items', changed
 //                                                                      photos), and how many fit items by name
 //   GET    …/picture-library/:pictureId                       viewer   one of them (staff only, never public)
+//   POST   …/picture-library?name= (a photo as the body)      manager  many at once: each goes on the items with
+//                                                                      its file's name, or waits to be matched
 //   POST   …/picture-library/restore                          manager  each item without a photo gets the earlier
 //                                                                      one with the same name
 //
@@ -45,7 +47,7 @@ import type { CatalogueFeed } from "../db/schema.ts";
 import { consumeLimits } from "../gateway/rate-limit.ts";
 import { refreshFeed } from "./feed.ts";
 import { checkItemPicture, ITEM_PICTURE_MAX_BYTES, readItemPicture, removeItemPicture, saveItemPicture } from "./images.ts";
-import { listKeptPictures, readKeptPicture, restoreKeptPictures, useKeptPicture } from "./library.ts";
+import { addPicture, listKeptPictures, readKeptPicture, restoreKeptPictures, useKeptPicture } from "./library.ts";
 import { readSectionPicture, removeSectionPicture, saveSectionPicture, sectionPictureUrls } from "./section-images.ts";
 import { sniffImage } from "../brand/assets.ts";
 import { refusedThinking, thinkingConfigFor, type EngineOptions } from "../engine/agent.ts";
@@ -198,6 +200,14 @@ export function registerPriceListRoutes(app: Express, secret: string, engine?: E
     res.setHeader("Cache-Control", "private, max-age=3600");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.type(picture.contentType).send(picture.bytes);
+  }));
+  // Many photos at once, each named after its item (?name= the file's name): on the item, or waiting to be matched.
+  app.post(library, staff, requireBusinessRole("manager"), picture, handle(async (req, res, businessId, userId) => {
+    const checked = checkItemPicture(req.body);
+    if (!checked.ok) return res.status(400).json({ error: "invalid_picture", message: checked.message });
+    const added = await addPicture(businessId, typeof req.query.name === "string" ? req.query.name : "", checked, userId);
+    if (added === "full") return res.status(409).json({ error: "library_full", message: "The photos waiting to be matched are using all their room (40 MB). Match those first, then add the rest." });
+    res.json(added);
   }));
   // Each item without a photo gets the earlier one with the same name.
   app.post(`${library}/restore`, staff, requireBusinessRole("manager"), handle(async (_req, res, businessId, userId) => {

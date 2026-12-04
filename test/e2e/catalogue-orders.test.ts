@@ -294,6 +294,23 @@ test("earlier pictures: replacing the list keeps each photo and puts it back on 
   assert.equal((await staff("happy", "POST", "/picture-library/restore")).body.restored, 0);
   assert.ok([403, 404].includes((await staff("mama", "GET", "/picture-library", undefined, tokens.happy)).status));
   await staff("happy", "DELETE", `/price-list/${theirs.id}`);
+
+  // Many photos at once: each named after its item goes on it (every size); the rest wait to be matched.
+  const beef = await add("Beef Skewers", "Grill");
+  await add("Mojito (Glass)", "Cocktails");
+  await add("Mojito (Jug)", "Cocktails");
+  const many = async (file: string, bytes: Buffer) => (await upload("mama", `/picture-library?name=${encodeURIComponent(file)}`, bytes, "POST")).json() as Promise<any>;
+  assert.deepEqual(await many("Beef_Skewers.JPG", PNG("beef")), { placed: ["Beef Skewers"], waiting: null });
+  assert.deepEqual((await many("mojito.png", PNG("mojito"))).placed.sort(), ["Mojito (Glass)", "Mojito (Jug)"]);
+  const odd = await many("IMG_2034.jpg", PNG("odd"));
+  assert.deepEqual(odd.placed, []);
+  assert.equal(odd.waiting.name, "IMG 2034");
+  assert.equal((await upload("mama", "/picture-library?name=x.jpg", Buffer.from("not a photo"), "POST")).status, 400);
+  assert.equal((await upload("happy", `/picture-library?name=Beef%20Skewers.jpg`, PNG("beef-happy"), "POST")).status, 200, "their own library, not Mama's");
+  assert.equal(((await staff("mama", "GET", "/price-list")).body.items as any[]).find((item) => item.id === beef.id).picture_url.includes("/catalogue/mama/"), true);
+  const placedOdd = await staff("mama", "POST", `/price-list/${pilau.id}/picture/from-library`, { id: odd.waiting.id });
+  assert.equal(placedOdd.status, 200);
+  assert.ok(!(await staff("mama", "GET", "/picture-library")).body.pictures.some((p: any) => p.id === odd.waiting.id));
 });
 
 test("snap your price list: Zaina reads a photo of the board into items to check, and nothing is added until the owner says so", async () => {

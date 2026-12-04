@@ -7,8 +7,13 @@
 // say). Only the business's own staff see them; nothing here is public. A
 // photo that's used again leaves the library, so it's never stored twice.
 
+import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
+import type { BrandImageType } from "../brand/assets.ts";
 import { inBusiness } from "../db/tenant.ts";
+
+/** What the library may hold per business, kept photos and ones waiting to be matched together (migration 0051). */
+export const LIBRARY_MAX_BYTES = 40 * 1024 * 1024;
 
 export type KeptPicture = { id: string; name: string; section: string | null; keptAt: string; inUse: boolean };
 
@@ -52,11 +57,21 @@ export function matchPictures(needs: Need[], kept: Kept[]): Array<{ itemId: stri
   return out;
 }
 
-async function needsAndKept(client: PoolClient, businessId: string): Promise<{ needs: Need[]; kept: Kept[] }> {
-  const { rows: needs } = await client.query<Need>(
+/** "Beef_Skewers.JPG" → "Beef Skewers": the item a photo's file name says it shows. */
+export function nameFromFile(file: string): string {
+  return file.replace(/^.*[\\/]/, "").replace(/\.[a-z0-9]{2,5}$/i, "").replace(/_+/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+}
+
+async function needsOf(client: PoolClient, businessId: string): Promise<Need[]> {
+  const { rows } = await client.query<Need>(
     "select id, name, section from price_items where business_id = $1 and source = 'manual' and image_version is null and image_url is null order by sort_order, name",
     [businessId],
   );
+  return rows;
+}
+
+async function needsAndKept(client: PoolClient, businessId: string): Promise<{ needs: Need[]; kept: Kept[] }> {
+  const needs = await needsOf(client, businessId);
   const { rows: kept } = await client.query<Kept>(
     "select id, item_name as name, item_section as section from catalogue_image_library where business_id = $1 order by kept_at desc",
     [businessId],
@@ -137,4 +152,31 @@ export async function putPicturesBack(client: PoolClient, businessId: string, us
 
 export async function restoreKeptPictures(businessId: string, userId: string | null): Promise<number> {
   return inBusiness((_db, client) => putPicturesBack(client, businessId, userId), businessId);
+}
+
+/**
+ * A photo the team added (many at once, each named after its item): it goes
+ * on every item with that name that has no photo; else it waits in the
+ * library for the team to match. "full" when the library has no room.
+ */
+export async function addPicture(businessId: string, fileName: string, image: { contentType: BrandImageType; bytes: Buffer }, userId: string | null): Promise<{ placed: string[]; waiting: { id: string; name: string } | null } | "full"> {
+  const name = nameFromFile(fileName) || "Photo";
+  const sha256 = createHash("sha256").update(image.bytes).digest("hex");
+  return inBusiness(async (_db, client) => {
+    const { rows: [{ used }] } = await client.query<{ used: string }>("select coalesce(sum(octet_length(bytes)), 0)::bigint as used from catalogue_image_library where business_id = $1 and sha256 <> $2", [businessId, sha256]);
+    if (Number(used) + image.bytes.length > LIBRARY_MAX_BYTES) return "full";
+    const { rows: [kept] } = await client.query<{ id: string }>(
+      `insert into catalogue_image_library (business_id, item_name, item_section, content_type, bytes, sha256) values ($1, $2, null, $3, $4, $5)
+       on conflict (business_id, sha256) do update set item_name = excluded.item_name, kept_at = now() returning id`,
+      [businessId, name, image.contentType, image.bytes, sha256],
+    );
+    const needs = await needsOf(client, businessId);
+    const placed: string[] = [];
+    for (const match of matchPictures(needs, [{ id: kept.id, name, section: null }])) {
+      if (await usePicture(client, businessId, match.itemId, kept.id, userId)) placed.push(needs.find((need) => need.id === match.itemId)!.name);
+    }
+    if (!placed.length) return { placed, waiting: { id: kept.id, name } };
+    await release(client, businessId, [kept.id]);
+    return { placed, waiting: null };
+  }, businessId);
 }

@@ -9,7 +9,7 @@
 // that's out.
 
 import { useEffect, useRef, useState } from "react";
-import { api, apiFile, apiUpload, businessPath } from "../api.ts";
+import { api, ApiError, apiFile, apiUpload, businessPath } from "../api.ts";
 import { bannerPhoto, shrinkPhoto, squarePhoto } from "../photo.ts";
 import { atLeast, type Role } from "../types.ts";
 import { Button, Empty, ErrorLine, Field, Icon, Message, Modal, useAction, useLoad } from "../ui.tsx";
@@ -32,6 +32,7 @@ export function PricesPage(props: { businessId: string; role: Role; businessType
   const [editing, setEditing] = useState<PriceItem | "new" | null>(null);
   const [pasting, setPasting] = useState<"text" | "photo" | null>(null);
   const [arranging, setArranging] = useState(false);
+  const [bulk, setBulk] = useState(false);
   const action = useAction();
   const manager = atLeast(props.role, "manager");
   const items = list.data?.items ?? [];
@@ -53,6 +54,7 @@ export function PricesPage(props: { businessId: string; role: Role; businessType
           <Button kind="primary" onClick={() => setEditing("new")}><Icon name="plus" size={15} /> Add an item</Button>
           <Button onClick={() => setPasting("photo")}>Snap your price list</Button>
           <Button kind="ghost" onClick={() => setPasting("text")}>Paste a list</Button>
+          {items.length > 0 ? <Button kind="ghost" onClick={() => setBulk(true)}><Icon name="image" size={15} /> Add many photos</Button> : null}
           {items.length > 1 ? <Button kind="ghost" onClick={() => setArranging(true)}><Icon name="up" size={15} /> Arrange the order</Button> : null}
         </div>
       ) : null}
@@ -145,6 +147,7 @@ export function PricesPage(props: { businessId: string; role: Role; businessType
           </table>
         </section>
       ))}
+      {bulk ? <BulkPhotos businessId={props.businessId} items={items} onChanged={() => list.reload()} onClose={() => setBulk(false)} /> : null}
       {editing ? (
         <ItemEditor
           businessId={props.businessId}
@@ -327,6 +330,89 @@ function KeptPictures(props: { businessId: string; name: string; onPick: (id: st
       </div>
       {all.length > shown ? <Button small kind="ghost" onClick={() => setShown(shown + 12)}>Show more ({all.length - shown} left)</Button> : null}
     </div>
+  );
+}
+
+/**
+ * Many photos at once (src/prices/library.ts): one named after its item goes
+ * straight on it; the rest wait, and the team picks the item for each here.
+ */
+function BulkPhotos(props: { businessId: string; items: PriceItem[]; onChanged: () => Promise<unknown>; onClose: () => void }) {
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const [placed, setPlaced] = useState(0);
+  const [waiting, setWaiting] = useState<Array<{ id: string; name: string; url: string }>>([]);
+  const [problems, setProblems] = useState<string[]>([]);
+  const [taken, setTaken] = useState<string[]>([]);
+  const action = useAction();
+  const busy = progress !== null && progress.done < progress.total;
+  const open = props.items.filter((item) => !item.picture_url && !taken.includes(item.id));
+  const words = (text: string) => text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z0-9]+/).filter(Boolean);
+  const closest = (name: string) => {
+    const wanted = words(name);
+    return open.map((item, index) => ({ item, index, score: wanted.filter((w) => words(item.name).includes(w)).length }))
+      .sort((a, b) => b.score - a.score || a.index - b.index).map((s) => s.item);
+  };
+  async function add(files: File[]) {
+    setProblems([]);
+    setProgress({ done: 0, total: files.length });
+    for (const [index, file] of files.entries()) {
+      try {
+        const ready = await squarePhoto(file);
+        const result = await apiUpload<{ placed: string[]; waiting: { id: string; name: string } | null }>("POST", businessPath(props.businessId, `/picture-library?name=${encodeURIComponent(file.name)}`), ready);
+        setPlaced((n) => n + result.placed.length);
+        if (result.waiting) { const waits = result.waiting; setWaiting((w) => [...w.filter((x) => x.id !== waits.id), { ...waits, url: URL.createObjectURL(ready) }]); }
+      } catch (problem) {
+        setProblems((p) => [...p, `${file.name}: ${problem instanceof ApiError ? problem.message : "it couldn't be added."}`]);
+        if (problem instanceof ApiError && problem.code === "library_full") { setProgress({ done: files.length, total: files.length }); break; }
+      }
+      setProgress({ done: index + 1, total: files.length });
+    }
+    await props.onChanged();
+  }
+  return (
+    <Modal title="Add many photos" onClose={() => { if (!busy) props.onClose(); }}>
+      <div className="stack-tight">
+        <p className="muted">Name each photo after its item, like <strong>Beef Skewers.jpg</strong>, and choose them all at once. A photo whose name matches an item goes straight on it (every size of it). The rest wait below for you to choose their item.</p>
+        <div className="actions">
+          <label className={`button primary${busy ? " disabled" : ""}`}>
+            Choose photos
+            <input className="visually-hidden" type="file" accept="image/*" multiple disabled={busy} onChange={(event) => {
+              const files = [...(event.target.files ?? [])];
+              event.target.value = "";
+              if (files.length) void add(files);
+            }} />
+          </label>
+        </div>
+        {progress ? <p role="status">{busy ? `Adding ${progress.done + 1} of ${progress.total}…` : `Done: ${placed === 1 ? "1 item has" : `${placed} items have`} their photo by name.`}{waiting.length ? ` ${waiting.length === 1 ? "1 photo is" : `${waiting.length} photos are`} waiting for you to choose the item.` : ""}</p> : null}
+        {problems.length ? <ul className="small">{problems.map((problem, index) => <li key={index}>{problem}</li>)}</ul> : null}
+        <Message message={action.message} />
+        {waiting.length ? (
+          <div className="kept-grid kept-match">
+            {waiting.map((photo) => (
+              <div key={photo.id} className="kept-card">
+                <img src={photo.url} alt="" />
+                <span className="kept-name">{photo.name}</span>
+                <select aria-label={`Put "${photo.name}" on`} value="" disabled={action.busy} onChange={(event) => {
+                  const itemId = event.target.value;
+                  if (!itemId) return;
+                  void action.run(async () => {
+                    await api("POST", businessPath(props.businessId, `/price-list/${itemId}/picture/from-library`), { id: photo.id });
+                    setTaken((t) => [...t, itemId]);
+                    setWaiting((w) => w.filter((x) => x.id !== photo.id));
+                    await props.onChanged();
+                  });
+                }}>
+                  <option value="">Put it on…</option>
+                  {closest(photo.name).map((item) => <option key={item.id} value={item.id}>{item.section ? `${item.name} · ${item.section}` : item.name}</option>)}
+                </select>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {progress && !busy && !waiting.length && open.length ? <p className="muted small">{open.length === 1 ? "1 item still has" : `${open.length} items still have`} no photo.</p> : null}
+        <div className="actions"><Button onClick={props.onClose} disabled={busy}>{busy ? "Adding…" : "Done"}</Button></div>
+      </div>
+    </Modal>
   );
 }
 
