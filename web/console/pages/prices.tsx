@@ -311,7 +311,7 @@ function KeptPictures(props: { businessId: string; name: string; onPick: (id: st
   }, [key]);
   if (library.error) return <ErrorLine error={library.error} />;
   if (!library.data) return <p className="muted small">Loading earlier pictures…</p>;
-  if (library.data.pictures.length === 0) return <p className="muted small">No earlier pictures yet. When an item with a photo is removed, or its photo is changed, the photo is kept here for 6 months.</p>;
+  if (library.data.pictures.length === 0) return <p className="muted small">No earlier pictures yet. When an item with a photo is removed, or its photo is changed, the photo is kept here for 3 months.</p>;
   return (
     <div className="kept-pictures stack-tight">
       <input type="search" aria-label="Find an earlier picture" placeholder="Find by name" value={search} onChange={(event) => { setSearch(event.target.value); setShown(12); }} />

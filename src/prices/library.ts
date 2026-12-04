@@ -4,7 +4,8 @@
 // that were changed or taken off, kept under the item's name inside the
 // business. The team can choose one for an item, or put them back on every
 // item with the same name that has no photo (after the list was replaced,
-// say). Only the business's own staff see them; nothing here is public.
+// say). Only the business's own staff see them; nothing here is public. A
+// photo that's used again leaves the library, so it's never stored twice.
 
 import type { PoolClient } from "pg";
 import { inBusiness } from "../db/tenant.ts";
@@ -106,19 +107,31 @@ export async function readKeptPicture(businessId: string, pictureId: string): Pr
   }, businessId);
 }
 
+/** Used again: the item has it now, so the library needn't keep a second copy. */
+async function release(client: PoolClient, businessId: string, pictureIds: string[]): Promise<void> {
+  if (pictureIds.length) await client.query("delete from catalogue_image_library where business_id = $1 and id = any($2::uuid[])", [businessId, pictureIds]);
+}
+
 /** Puts one kept picture on one item. False when either isn't there. */
 export async function useKeptPicture(businessId: string, itemId: string, pictureId: string, userId: string | null): Promise<boolean> {
   if (!/^[0-9a-f-]{36}$/i.test(itemId) || !/^[0-9a-f-]{36}$/i.test(pictureId)) return false;
-  return inBusiness((_db, client) => usePicture(client, businessId, itemId, pictureId, userId), businessId);
+  return inBusiness(async (_db, client) => {
+    if (!(await usePicture(client, businessId, itemId, pictureId, userId))) return false;
+    await release(client, businessId, [pictureId]);
+    return true;
+  }, businessId);
 }
 
 /** Puts kept pictures back on items with the same name that have no photo (in the caller's transaction). */
 export async function putPicturesBack(client: PoolClient, businessId: string, userId: string | null): Promise<number> {
   const { needs, kept } = await needsAndKept(client, businessId);
   let restored = 0;
+  const used = new Set<string>();
   for (const match of matchPictures(needs, kept)) {
-    if (await usePicture(client, businessId, match.itemId, match.pictureId, userId)) restored++;
+    if (await usePicture(client, businessId, match.itemId, match.pictureId, userId)) { restored++; used.add(match.pictureId); }
   }
+  // After every match: one photo may go on more than one size of an item.
+  await release(client, businessId, [...used]);
   return restored;
 }
 

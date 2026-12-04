@@ -3,7 +3,8 @@
 -- list), or its photo is changed or taken off, the photo is kept here under
 -- the item's name, inside the business (row-level security), so the team can
 -- choose it again or put pictures back on items with the same name. Kept for
--- 180 days, the newest 500 per business; the same photo is kept once.
+-- 90 days and at most 25 MB per business (the newest first), so the database
+-- stays small; the same photo is kept once, and leaves here when it's used again.
 
 create table catalogue_image_library (
   id uuid primary key default gen_random_uuid(),
@@ -32,9 +33,11 @@ create or replace function keep_item_picture(b text, n text, s text, ct text, im
     insert into catalogue_image_library (business_id, item_name, item_section, content_type, bytes, sha256)
       values (b, left(n, 200), left(s, 200), ct, img, sha)
       on conflict (business_id, sha256) do update set item_name = excluded.item_name, item_section = excluded.item_section, kept_at = now();
-    delete from catalogue_image_library where business_id = b and kept_at < now() - interval '180 days';
+    delete from catalogue_image_library where business_id = b and kept_at < now() - interval '90 days';
     delete from catalogue_image_library where business_id = b and id in
-      (select id from catalogue_image_library where business_id = b order by kept_at desc offset 500);
+      (select id from (select id, sum(octet_length(bytes)) over (order by kept_at desc, id) as running
+                         from catalogue_image_library where business_id = b) t
+        where running > 26214400);
   exception when others then
     return;
   end $$;

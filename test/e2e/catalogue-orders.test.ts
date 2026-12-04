@@ -264,12 +264,12 @@ test("earlier pictures: replacing the list keeps each photo and puts it back on 
   assert.equal(back.status, 200);
   assert.ok(Buffer.from(await back.arrayBuffer()).equals(PNG("chips")), "the very same photo");
   assert.ok(now.get("Tusker (Can)").picture_url);
+  // Used again, they leave the library: a photo is never stored twice.
   const library = (await staff("mama", "GET", "/picture-library")).body;
-  assert.deepEqual(library.pictures.map((p: any) => p.name).sort(), ["Chips Masala", "Samosa", "Samosa", "Tusker (Bottle)"]);
-  assert.equal(library.pictures.filter((p: any) => p.in_use).length, 2);
+  assert.deepEqual(library.pictures.map((p: any) => [p.name, p.in_use]), [["Samosa", false], ["Samosa", false]]);
 
   // One chosen for an item, by the team.
-  const samosa2 = library.pictures.find((p: any) => p.name === "Samosa" && !p.in_use);
+  const [samosa2, other] = library.pictures;
   const file = await fetch(`${BASE}/v1/staff/businesses/mama/picture-library/${samosa2.id}`, { headers: { authorization: `Bearer ${tokens.mama}`, "x-zaina-console": "1" } });
   assert.equal(file.status, 200, await file.clone().text());
   assert.match(file.headers.get("content-type") ?? "", /^image\/png/);
@@ -277,6 +277,7 @@ test("earlier pictures: replacing the list keeps each photo and puts it back on 
   const chosen = await staff("mama", "POST", `/price-list/${pilau.id}/picture/from-library`, { id: samosa2.id });
   assert.equal(chosen.status, 200);
   assert.ok(chosen.body.item.picture_url);
+  assert.deepEqual((await staff("mama", "GET", "/picture-library")).body.pictures.map((p: any) => p.id), [other.id]);
 
   // Taken off by mistake: it's kept under the item's name and goes back in one go.
   assert.equal((await upload("mama", `/price-list/${pilau.id}/picture`, Buffer.alloc(0), "DELETE")).status, 200);
@@ -287,9 +288,9 @@ test("earlier pictures: replacing the list keeps each photo and puts it back on 
 
   // Another business sees none of it and can't use it, even by its id.
   assert.deepEqual((await staff("happy", "GET", "/picture-library")).body.pictures, []);
-  assert.equal((await fetch(`${BASE}/v1/staff/businesses/happy/picture-library/${samosa2.id}`, { headers: { authorization: `Bearer ${tokens.happy}`, "x-zaina-console": "1" } })).status, 404);
+  assert.equal((await fetch(`${BASE}/v1/staff/businesses/happy/picture-library/${other.id}`, { headers: { authorization: `Bearer ${tokens.happy}`, "x-zaina-console": "1" } })).status, 404);
   const theirs = (await staff("happy", "POST", "/price-list", { name: "Samosa", price: "50" })).body.item;
-  assert.equal((await staff("happy", "POST", `/price-list/${theirs.id}/picture/from-library`, { id: samosa2.id })).status, 404);
+  assert.equal((await staff("happy", "POST", `/price-list/${theirs.id}/picture/from-library`, { id: other.id })).status, 404);
   assert.equal((await staff("happy", "POST", "/picture-library/restore")).body.restored, 0);
   assert.ok([403, 404].includes((await staff("mama", "GET", "/picture-library", undefined, tokens.happy)).status));
   await staff("happy", "DELETE", `/price-list/${theirs.id}`);
