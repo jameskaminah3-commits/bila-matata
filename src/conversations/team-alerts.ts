@@ -34,6 +34,8 @@ import { getBusinessSettings } from "../businesses/settings.ts";
 import { oneTapLinks } from "../booking/one-tap.ts";
 import { sendIntegrationEvent } from "../integrations/events.ts";
 import { notifyRecipients, type RecipientAlert } from "../notifications/dispatch.ts";
+import { sendTemplate, type GraphFailure } from "../channels/whatsapp/graph.ts";
+import { connectionFor } from "../channels/whatsapp/numbers.ts";
 
 export type AlertEvent =
   | TeamEvent
@@ -50,11 +52,11 @@ export type AlertEvent =
   /** The team closed a chat: the addresses that asked for transcripts get it. */
   | { kind: "chat-closed"; sessionId: string };
 
-type Settings = { webPush: WebPushConfig | null; alertEmail: AlertEmailConfig | null; publicBaseUrl: string | null };
-let settings: Settings = { webPush: null, alertEmail: null, publicBaseUrl: null };
+type Settings = { webPush: WebPushConfig | null; alertEmail: AlertEmailConfig | null; publicBaseUrl: string | null; graphVersion: string | null };
+let settings: Settings = { webPush: null, alertEmail: null, publicBaseUrl: null, graphVersion: null };
 
-export function configureTeamAlerts(config: Pick<PlatformConfig, "webPush" | "alertEmail" | "publicBaseUrl">) {
-  settings = { webPush: config.webPush, alertEmail: config.alertEmail, publicBaseUrl: config.publicBaseUrl };
+export function configureTeamAlerts(config: Pick<PlatformConfig, "webPush" | "alertEmail" | "publicBaseUrl" | "whatsapp">) {
+  settings = { webPush: config.webPush, alertEmail: config.alertEmail, publicBaseUrl: config.publicBaseUrl, graphVersion: config.whatsapp?.graphVersion ?? null };
 }
 
 export function pushPublicKey(): string | null {
@@ -321,10 +323,101 @@ export async function alertTeam(business: Business, event: AlertEvent): Promise<
         await Promise.all([
           sendPushes(business.id, target.people, target.alert, name),
           target.email ? sendEmails(business.id, target.people, target.alert, name) : Promise.resolve(0),
+          // On WhatsApp: what needs someone now, and callbacks; not each reply in a chat they're already in.
+          (target.alert.urgent || event.kind === "callback") && event.kind !== "customer-replied"
+            ? sendWhatsapps(business.id, target.people, target.alert, name).catch((error) => {
+              console.error(`[alerts] ${business.id} WhatsApp alert (${event.kind}) failed:`, error);
+              return 0;
+            })
+            : Promise.resolve(0),
         ]);
       } catch (error) {
         console.error(`[alerts] ${business.id} staff alert (${event.kind}) failed:`, error);
       }
     })(),
   ]);
+}
+
+// ── On WhatsApp ──
+// Urgent alerts (a customer waiting, orders, bookings, payments to check)
+// and callbacks also go to the WhatsApp of each person who linked their
+// number and turned this on, from the business's own WhatsApp number. Their
+// last message to it is usually more than a day old, so WhatsApp only lets a
+// template through: the business's approved "team_alert", with three blanks
+// (the business, what happened, the link to it). Each person sees the last
+// outcome in their alert settings, and can send themselves a test.
+
+export const TEAM_ALERT_TEMPLATE = { name: "team_alert", language: "en" } as const;
+
+/** The template's three blanks: one line each, as WhatsApp requires. */
+export function whatsappAlertParameters(businessName: string, alert: Pick<Alert, "title" | "body">, link: string): string[] {
+  const line = (text: string, max: number) => text.replace(/[\r\n\t]+/g, " ").replace(/ {4,}/g, "   ").trim().slice(0, max) || "-";
+  const what = alert.body && alert.body.trim() ? `${alert.title.replace(/[.:]$/, "")}: ${alert.body}` : alert.title;
+  return [line(businessName, 60), line(what, 700), line(link, 300)];
+}
+
+function whyNotSent(failure: GraphFailure): string {
+  if (failure.code === 132001) return `Meta hasn't approved the template "${TEAM_ALERT_TEMPLATE.name}" (English) for this WhatsApp number yet.`;
+  if (failure.code === 132000) return `The template "${TEAM_ALERT_TEMPLATE.name}" needs exactly 3 blanks ({{1}}, {{2}}, {{3}}).`;
+  if (failure.authProblem) return "The business's WhatsApp connection needs reconnecting (Settings → WhatsApp).";
+  return `WhatsApp didn't send it: ${failure.title || "no answer"}${failure.code ? ` (${failure.code})` : ""}.`.slice(0, 300);
+}
+
+/** Sends one alert to one person's linked number, and keeps the outcome. Null when sent, else why not. */
+async function sendWhatsappAlert(businessId: string, userId: string, address: string, parameters: string[]): Promise<string | null> {
+  const connection = settings.graphVersion ? await connectionFor(businessId) : null;
+  if (!settings.graphVersion || !connection) return "The business's WhatsApp number isn't connected.";
+  const result = await sendTemplate(
+    { version: settings.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken },
+    address,
+    { name: TEAM_ALERT_TEMPLATE.name, language: TEAM_ALERT_TEMPLATE.language, bodyParameter: null, bodyParameters: parameters },
+  );
+  const problem = result.ok ? null : whyNotSent(result);
+  await inBusiness((_db, client) => client.query(
+    problem === null
+      ? "update staff_whatsapp set alert_sent_at = now(), alert_error = null, alert_error_at = null where business_id = $1 and user_id = $2"
+      : "update staff_whatsapp set alert_error = $3, alert_error_at = now() where business_id = $1 and user_id = $2",
+    problem === null ? [businessId, userId] : [businessId, userId, problem],
+  ), businessId);
+  if (problem) console.error(`[alerts] ${businessId} WhatsApp alert not sent: ${problem}`);
+  return problem;
+}
+
+async function sendWhatsapps(businessId: string, people: Person[], alert: Alert, businessName: string): Promise<number> {
+  if (!settings.graphVersion || people.length === 0) return 0;
+  const numbers = await inBusiness(async (_db, client) => (await client.query<{ user_id: string; address: string }>(
+    "select user_id, address from staff_whatsapp where business_id = $1 and user_id = any($2::uuid[]) and address is not null and whatsapp_alerts",
+    [businessId, people.map((person) => person.id)],
+  )).rows, businessId);
+  if (numbers.length === 0) return 0;
+  const parameters = whatsappAlertParameters(businessName, alert, consoleLink(businessId, alert));
+  let sent = 0;
+  for (const number of numbers) if ((await sendWhatsappAlert(businessId, number.user_id, number.address, parameters)) === null) sent++;
+  return sent;
+}
+
+/** A person's WhatsApp alerts: on or off, and how the last one went. */
+export async function whatsappAlertState(businessId: string, userId: string): Promise<{ on: boolean; sentAt: Date | null; error: string | null; errorAt: Date | null }> {
+  const row = await inBusiness(async (_db, client) => (await client.query<{ whatsapp_alerts: boolean; alert_sent_at: Date | null; alert_error: string | null; alert_error_at: Date | null }>(
+    "select whatsapp_alerts, alert_sent_at, alert_error, alert_error_at from staff_whatsapp where business_id = $1 and user_id = $2 and address is not null",
+    [businessId, userId],
+  )).rows[0], businessId);
+  return { on: row?.whatsapp_alerts ?? false, sentAt: row?.alert_sent_at ?? null, error: row?.alert_error ?? null, errorAt: row?.alert_error_at ?? null };
+}
+
+/** Turns a person's WhatsApp alerts on or off. False when their number isn't linked. */
+export async function setWhatsappAlerts(businessId: string, userId: string, on: boolean): Promise<boolean> {
+  const { rowCount } = await inBusiness((_db, client) => client.query(
+    "update staff_whatsapp set whatsapp_alerts = $3 where business_id = $1 and user_id = $2 and address is not null", [businessId, userId, on]), businessId);
+  return Boolean(rowCount);
+}
+
+/** A test alert to the person's own linked number. Null when sent, else why not. */
+export async function sendTestWhatsappAlert(business: Business, userId: string): Promise<string | null> {
+  const address = await inBusiness(async (_db, client) => (await client.query<{ address: string }>(
+    "select address from staff_whatsapp where business_id = $1 and user_id = $2 and address is not null", [business.id, userId])).rows[0]?.address, business.id);
+  if (!address) return "Link your WhatsApp number first.";
+  const name = (await getBusinessSettings(business.id))?.displayName ?? business.name;
+  const parameters = whatsappAlertParameters(name, { title: "A test alert", body: "real alerts look like this: a customer waiting, a new order, a booking request or a callback to make" }, consoleLink(business.id, { sessionId: null }));
+  return sendWhatsappAlert(business.id, userId, address, parameters);
 }

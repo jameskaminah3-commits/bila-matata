@@ -140,6 +140,7 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
 //   254700000047  text refused: the 24-hour window has closed (templates go through)
 //   254700000429  rate limited twice, then accepted
 //   254700000026  never deliverable
+//   254700000132  templates refused: not approved for this number (132001)
 // Every call is logged to FAKE_WHATSAPP_LOG.
 let whatsappSent = 0;
 const throttled = new Map();
@@ -210,6 +211,10 @@ async function fakeGraph(url, init) {
       throttled.set(to, (throttled.get(to) ?? 0) + 1);
       logWhatsapp({ kind: "throttled", to });
       return graphAnswer(400, { error: { message: "(#130429) Rate limit hit", type: "OAuthException", code: 130429 } });
+    }
+    if (to === "254700000132" && body.type === "template") {
+      logWhatsapp({ kind: "refused-template", to });
+      return graphAnswer(404, { error: { message: "(#132001) Template name does not exist in the translation", type: "OAuthException", code: 132001 } });
     }
     if (to === "254700000026") {
       logWhatsapp({ kind: "undeliverable", to });

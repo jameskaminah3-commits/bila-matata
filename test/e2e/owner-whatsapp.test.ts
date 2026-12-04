@@ -167,6 +167,43 @@ test("an agent can ask, but not change; a customer writing to the same number st
   assert.equal((await api("GET", "/v1/staff/businesses/kibanda/owner-changes", undefined, agent)).status, 403, "the log is for managers");
 });
 
+test("alerts on WhatsApp: each person turns them on, tests them, and gets urgent ones from the business's number as its approved template", async () => {
+  const templates = (to: string) => platform.log("whatsapp").filter((entry) => entry.to === to && entry.kind === "template").map((entry) => entry.template);
+  const mine = async (token: string) => (await api("GET", "/v1/staff/businesses/kibanda/my-whatsapp", undefined, token)).body;
+  assert.equal((await mine(agent)).alerts.on, false, "off until they turn it on");
+  assert.equal((await api("POST", "/v1/staff/businesses/kibanda/my-whatsapp/test-alert", {}, agent)).status, 200, "a test can be sent before turning them on");
+  assert.equal((await api("PATCH", "/v1/staff/businesses/kibanda/my-whatsapp", { alerts: true }, agent)).body.alerts.on, true);
+  const [test] = templates(AGENT).slice(-1);
+  assert.equal(test.name, "team_alert");
+  assert.equal(test.language, "en");
+  assert.equal(test.parameters.length, 3);
+  assert.equal(test.parameters[0], "Kibanda Kitchen");
+  assert.match(test.parameters[1], /^A test alert: real alerts look like this/);
+  assert.match(test.parameters[2], /\/app\/#\/b\/kibanda\/inbox$/);
+  assert.ok((await mine(agent)).alerts.sent_at);
+
+  // A customer needs the team: the agent (alerts on) gets it on WhatsApp; the owner (linked, alerts off) doesn't.
+  const before = { agent: templates(AGENT).length, owner: templates(OWNER).length };
+  await whatsapp(CUSTOMER, "TEST:escalate");
+  for (let i = 0; i < 50 && templates(AGENT).length === before.agent; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  const [alert] = templates(AGENT).slice(-1);
+  assert.equal(templates(AGENT).length, before.agent + 1);
+  assert.match(alert.parameters[1], /^A customer is waiting for you: /);
+  assert.match(alert.parameters[2], /\/app\/#\/b\/kibanda\/inbox\/[0-9a-f-]{36}$/);
+  assert.ok(alert.parameters.every((p: string) => !/[\n\t]/.test(p)), "one line each, as WhatsApp requires");
+  assert.equal(templates(OWNER).length, before.owner);
+
+  // Not approved yet: the person is told why, in plain words.
+  await api("DELETE", "/v1/staff/businesses/kibanda/my-whatsapp", undefined, owner);
+  await link("254700000132", owner);
+  const refused = await api("POST", "/v1/staff/businesses/kibanda/my-whatsapp/test-alert", {}, owner);
+  assert.equal(refused.status, 409);
+  assert.match(refused.body.message, /Meta hasn't approved the template "team_alert"/);
+  assert.equal((await api("PATCH", "/v1/staff/businesses/kibanda/my-whatsapp", { alerts: "yes" }, owner)).status, 400);
+  await api("DELETE", "/v1/staff/businesses/kibanda/my-whatsapp", undefined, owner);
+  await link(OWNER, owner);
+});
+
 test("unlinked, the number is just a customer again", async () => {
   assert.equal((await staff("DELETE", "/my-whatsapp")).status, 200);
   assert.match(await whatsapp(OWNER, "TEST:whoami"), /place_order/);

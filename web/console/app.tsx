@@ -651,6 +651,7 @@ function AlertsDialog(props: { me: Me; businessId: string | null; onClose: () =>
             </>
           )}
         </section>
+        {props.businessId ? <WhatsappAlerts businessId={props.businessId} /> : null}
         {props.businessId ? (
           <section>
             <h3>By email</h3>
@@ -668,6 +669,64 @@ function AlertsDialog(props: { me: Me; businessId: string | null; onClose: () =>
         <Message message={action.message} />
       </div>
     </Modal>
+  );
+}
+
+type MyWhatsapp = {
+  linked_number: string | null; code: string | null; business_number: string | null; whatsapp_connected: boolean;
+  alerts: { on: boolean; sent_at: string | null; error: string | null; error_at: string | null } | null;
+};
+
+/** Urgent alerts on the person's own WhatsApp (src/conversations/team-alerts.ts): link the number once, turn them on, test. */
+function WhatsappAlerts(props: { businessId: string }) {
+  const mine = useLoad(() => api<MyWhatsapp>("GET", businessPath(props.businessId, "/my-whatsapp")), [props.businessId]);
+  const action = useAction();
+  useEvery(() => { if (mine.data?.code && !mine.data.linked_number) void mine.reload(); }, 4000, [mine.data?.code, mine.data?.linked_number]);
+  const data = mine.data;
+  if (!data) return null;
+  const alerts = data.alerts;
+  const lastError = alerts?.error && (!alerts.sent_at || (alerts.error_at ?? "") > alerts.sent_at) ? alerts.error : null;
+  return (
+    <section>
+      <h3>On WhatsApp</h3>
+      {!data.whatsapp_connected ? <p className="muted">The business's WhatsApp number isn't connected yet.</p>
+        : !data.linked_number ? (
+          data.code ? (
+            <div className="stack-tight">
+              <p>From <strong>your own WhatsApp</strong>, send this message to {data.business_number ?? "the business's WhatsApp number"}:</p>
+              <p className="link-code">LINK {data.code}</p>
+              <p className="muted small">The code works once, for 15 minutes. This updates when it's linked.</p>
+            </div>
+          ) : (
+            <div className="stack-tight">
+              <p className="muted">Get a WhatsApp message the moment a customer is waiting, an order or booking comes in, or a callback is needed. Link your number once first.</p>
+              <div className="actions start"><Button small busy={action.busy} onClick={() => void action.run(async () => { await api("POST", businessPath(props.businessId, "/my-whatsapp")); await mine.reload(); })}>Link my WhatsApp number</Button></div>
+            </div>
+          )
+        ) : (
+          <div className="stack-tight">
+            <Toggle
+              checked={Boolean(alerts?.on)}
+              disabled={action.busy}
+              label={`Send urgent alerts to my WhatsApp (${data.linked_number})`}
+              onChange={(value) => void action.run(async () => { await api("PATCH", businessPath(props.businessId, "/my-whatsapp"), { alerts: value }); await mine.reload(); })}
+            />
+            {lastError ? <p className="message error">{lastError}</p> : alerts?.sent_at ? <p className="muted small">Last WhatsApp alert sent {new Date(alerts.sent_at).toLocaleString()}.</p> : null}
+            {alerts?.on ? (
+              <div className="actions start">
+                <Button small busy={action.busy} onClick={() => void action.run(async () => {
+                  try {
+                    await api("POST", businessPath(props.businessId, "/my-whatsapp/test-alert"));
+                  } finally {
+                    await mine.reload();
+                  }
+                }, "Test alert sent: check your WhatsApp.")}>Send me a test alert</Button>
+              </div>
+            ) : null}
+          </div>
+        )}
+      <Message message={action.message} />
+    </section>
   );
 }
 
