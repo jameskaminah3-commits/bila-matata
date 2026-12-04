@@ -919,8 +919,12 @@ table.lines tr.total th, table.lines tr.total td { font-weight: 700; border-top:
 .kept-pick:hover:not(:disabled), .kept-pick:focus-visible { border-color: var(--brand); }
 .kept-pick img, .kept-card img, .kept-wait { width: 100%; aspect-ratio: 1; border-radius: 8px; object-fit: cover; background: var(--surface-2); display: block; }
 .kept-card { cursor: default; }
-.kept-match { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); max-height: 460px; }
-.kept-card select { width: 100%; min-width: 0; }
+.kept-match { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); max-height: 520px; align-items: start; }
+.kept-card input[type=search] { width: 100%; min-width: 0; }
+.kept-title { font-size: 15px; margin: 4px 0 0; }
+.kept-found { display: grid; gap: 4px; }
+.kept-item { display: grid; gap: 1px; text-align: left; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); color: inherit; font: inherit; font-size: 13px; cursor: pointer; min-width: 0; overflow-wrap: anywhere; }
+.kept-item:hover:not(:disabled), .kept-item:focus-visible { border-color: var(--brand); }
 .kept-name { font-size: 13px; line-height: 1.25; overflow-wrap: anywhere; }
 .photo-button { justify-self: start; }
 .more-details > summary { cursor: pointer; font-weight: 600; padding: 8px 0; }
