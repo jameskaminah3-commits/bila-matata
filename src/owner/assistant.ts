@@ -28,6 +28,7 @@ import { sendText } from "../channels/whatsapp/graph.ts";
 import { connectionFor } from "../channels/whatsapp/numbers.ts";
 import type { InboundMessage } from "../channels/whatsapp/webhook.ts";
 import type { Business } from "../db/schema.ts";
+import { openAlertWindow, setWhatsappAlerts } from "../conversations/team-alerts.ts";
 import { inBusiness, runForBusiness } from "../db/tenant.ts";
 import { consumeLimits } from "../gateway/rate-limit.ts";
 import { getOrderSettings } from "../orders/settings.ts";
@@ -42,6 +43,8 @@ import { listWhatsOn, localDay, whenOf } from "../whats-on/whats-on.ts";
 
 type Staff = { userId: string; name: string; role: string };
 
+const ALERTS_ON = /^\s*(on|alerts on|👍)\s*[.!]?\s*$/i;
+const ALERTS_OFF = /^\s*(off|alerts off|stop alerts)\s*[.!]?\s*$/i;
 const YES = /^(yes|y|yes please|ndio|ndiyo|confirm|apply|sawa)[.! ]*$/i;
 const NO = /^(no|n|hapana|cancel|stop|don'?t)[.! ]*$/i;
 const LINK = /^\s*link\s+(\d{6})\s*$/i;
@@ -116,6 +119,8 @@ export async function takeOwnerMessage(ctx: WhatsappContext, business: Business,
   }
   const staff = await staffForNumber(business.id, message.from);
   if (!staff) return false;
+  // They wrote: the next 24 hours of WhatsApp alerts to them are free (team-alerts.ts).
+  await openAlertWindow(business.id, message.from).catch((error) => console.error("[owner] alert window not kept:", error));
   void runForBusiness(business.id, () => answerOwner(ctx, business, staff, message)).catch((error) => console.error("[owner] answering failed:", error));
   return true;
 }
@@ -137,6 +142,7 @@ async function linkFrom(ctx: WhatsappContext, business: Business, address: strin
     return;
   }
   const staff = await staffForNumber(business.id, address);
+  await openAlertWindow(business.id, address).catch((error) => console.error("[owner] alert window not kept:", error));
   await reply(ctx, business, staff, address, `Linked. This number now manages ${business.name} with Zaina. Try "How many orders today?" or "Change the price of chicken to 450". Nothing changes until you reply YES.`);
 }
 
@@ -145,6 +151,15 @@ async function answerOwner(ctx: WhatsappContext, business: Business, staff: Staf
   if (!(await remember(business.id, staff.userId, "owner", text || `(${message.kind})`, message.messageId))) return;
   const address = message.from;
   if (!text) return reply(ctx, business, staff, address, "I can read text messages here for now.");
+
+  // ON and OFF: their WhatsApp alerts, decided here (never by the model).
+  if (ALERTS_ON.test(text) || ALERTS_OFF.test(text)) {
+    const on = ALERTS_ON.test(text);
+    await setWhatsappAlerts(business.id, staff.userId, { on });
+    return reply(ctx, business, staff, address, on
+      ? `WhatsApp alerts for ${business.name} are on, free for the next 24 hours. I'll remind you before they pause; just reply ON again.`
+      : `WhatsApp alerts for ${business.name} are off. Reply ON to turn them back on.`);
+  }
 
   // YES and NO are the server's to decide, for the change waiting for this person.
   if (YES.test(text) || NO.test(text)) {

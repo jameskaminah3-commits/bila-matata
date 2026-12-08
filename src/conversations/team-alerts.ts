@@ -34,7 +34,8 @@ import { getBusinessSettings } from "../businesses/settings.ts";
 import { oneTapLinks } from "../booking/one-tap.ts";
 import { sendIntegrationEvent } from "../integrations/events.ts";
 import { notifyRecipients, type RecipientAlert } from "../notifications/dispatch.ts";
-import { sendTemplate, type GraphFailure } from "../channels/whatsapp/graph.ts";
+import { sendTemplate, sendText, type GraphFailure } from "../channels/whatsapp/graph.ts";
+import { everyBusiness } from "../businesses/registry.ts";
 import { connectionFor } from "../channels/whatsapp/numbers.ts";
 
 export type AlertEvent =
@@ -341,19 +342,33 @@ export async function alertTeam(business: Business, event: AlertEvent): Promise<
 // ── On WhatsApp ──
 // Urgent alerts (a customer waiting, orders, bookings, payments to check)
 // and callbacks also go to the WhatsApp of each person who linked their
-// number and turned this on, from the business's own WhatsApp number. Their
-// last message to it is usually more than a day old, so WhatsApp only lets a
-// template through: the business's approved "team_alert", with three blanks
-// (the business, what happened, the link to it). Each person sees the last
-// outcome in their alert settings, and can send themselves a test.
+// number and turned this on, from the business's own WhatsApp number.
+//
+// Free: for 24 hours after the person last wrote to that number, WhatsApp
+// lets the business write to them at no charge, so the alert goes as a plain
+// message. An hour before those 24 hours run out they get a free reminder to
+// reply ON, which opens another 24 hours (sweepAlertWindows).
+// Paid, only if they chose it: once the 24 hours have run out, WhatsApp only
+// lets an approved template through, and Meta charges for it: the
+// business's "team_alert", with three blanks (the business, what happened,
+// the link). Otherwise their WhatsApp alerts pause until they write again;
+// phone and email alerts carry on. Each person sees how it's going in their
+// alert settings, and can send themselves a test.
 
 export const TEAM_ALERT_TEMPLATE = { name: "team_alert", language: "en" } as const;
+/** WhatsApp's free window is 24 hours; a few minutes are kept back for the message to arrive. */
+const FREE_WINDOW = "23 hours 55 minutes";
 
 /** The template's three blanks: one line each, as WhatsApp requires. */
 export function whatsappAlertParameters(businessName: string, alert: Pick<Alert, "title" | "body">, link: string): string[] {
   const line = (text: string, max: number) => text.replace(/[\r\n\t]+/g, " ").replace(/ {4,}/g, "   ").trim().slice(0, max) || "-";
   const what = alert.body && alert.body.trim() ? `${alert.title.replace(/[.:]$/, "")}: ${alert.body}` : alert.title;
   return [line(businessName, 60), line(what, 700), line(link, 300)];
+}
+
+/** The same alert as a plain WhatsApp message, for the free 24 hours. */
+export function whatsappAlertText(businessName: string, alert: Pick<Alert, "title" | "body">, link: string): string {
+  return [`*${alert.title.replace(/[.:]$/, "")}* · ${businessName}`, alert.body?.trim() || null, `Open it: ${link}`].filter(Boolean).join("\n").slice(0, 1500);
 }
 
 function whyNotSent(failure: GraphFailure): string {
@@ -363,61 +378,112 @@ function whyNotSent(failure: GraphFailure): string {
   return `WhatsApp didn't send it: ${failure.title || "no answer"}${failure.code ? ` (${failure.code})` : ""}.`.slice(0, 300);
 }
 
-/** Sends one alert to one person's linked number, and keeps the outcome. Null when sent, else why not. */
-async function sendWhatsappAlert(businessId: string, userId: string, address: string, parameters: string[]): Promise<string | null> {
+type Linked = { user_id: string; address: string; paid_alerts: boolean; free: boolean };
+type Content = { text: string; parameters: string[] };
+
+/** Sends one alert to one person: free within their 24 hours, else as the paid template if they chose it. Null when sent, else why not. */
+async function sendWhatsappAlert(businessId: string, person: Linked, content: Content): Promise<string | null> {
+  if (!person.free && !person.paid_alerts) return "paused";
   const connection = settings.graphVersion ? await connectionFor(businessId) : null;
   if (!settings.graphVersion || !connection) return "The business's WhatsApp number isn't connected.";
-  const result = await sendTemplate(
-    { version: settings.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken },
-    address,
-    { name: TEAM_ALERT_TEMPLATE.name, language: TEAM_ALERT_TEMPLATE.language, bodyParameter: null, bodyParameters: parameters },
-  );
+  const target = { version: settings.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken };
+  const result = person.free
+    ? await sendText(target, person.address, content.text)
+    : await sendTemplate(target, person.address, { name: TEAM_ALERT_TEMPLATE.name, language: TEAM_ALERT_TEMPLATE.language, bodyParameter: null, bodyParameters: content.parameters });
   const problem = result.ok ? null : whyNotSent(result);
   await inBusiness((_db, client) => client.query(
     problem === null
       ? "update staff_whatsapp set alert_sent_at = now(), alert_error = null, alert_error_at = null where business_id = $1 and user_id = $2"
       : "update staff_whatsapp set alert_error = $3, alert_error_at = now() where business_id = $1 and user_id = $2",
-    problem === null ? [businessId, userId] : [businessId, userId, problem],
+    problem === null ? [businessId, person.user_id] : [businessId, person.user_id, problem],
   ), businessId);
   if (problem) console.error(`[alerts] ${businessId} WhatsApp alert not sent: ${problem}`);
   return problem;
 }
 
+async function linkedPeople(businessId: string, userIds: string[], onlyAlertsOn: boolean): Promise<Linked[]> {
+  return inBusiness(async (_db, client) => (await client.query<Linked>(
+    `select user_id, address, paid_alerts, coalesce(last_message_at > now() - interval '${FREE_WINDOW}', false) as free
+     from staff_whatsapp where business_id = $1 and user_id = any($2::uuid[]) and address is not null ${onlyAlertsOn ? "and whatsapp_alerts" : ""}`,
+    [businessId, userIds],
+  )).rows, businessId);
+}
+
 async function sendWhatsapps(businessId: string, people: Person[], alert: Alert, businessName: string): Promise<number> {
   if (!settings.graphVersion || people.length === 0) return 0;
-  const numbers = await inBusiness(async (_db, client) => (await client.query<{ user_id: string; address: string }>(
-    "select user_id, address from staff_whatsapp where business_id = $1 and user_id = any($2::uuid[]) and address is not null and whatsapp_alerts",
-    [businessId, people.map((person) => person.id)],
-  )).rows, businessId);
-  if (numbers.length === 0) return 0;
-  const parameters = whatsappAlertParameters(businessName, alert, consoleLink(businessId, alert));
+  const linked = await linkedPeople(businessId, people.map((person) => person.id), true);
+  if (linked.length === 0) return 0;
+  const link = consoleLink(businessId, alert);
+  const content = { text: whatsappAlertText(businessName, alert, link), parameters: whatsappAlertParameters(businessName, alert, link) };
   let sent = 0;
-  for (const number of numbers) if ((await sendWhatsappAlert(businessId, number.user_id, number.address, parameters)) === null) sent++;
+  for (const person of linked) if ((await sendWhatsappAlert(businessId, person, content)) === null) sent++;
   return sent;
 }
 
-/** A person's WhatsApp alerts: on or off, and how the last one went. */
-export async function whatsappAlertState(businessId: string, userId: string): Promise<{ on: boolean; sentAt: Date | null; error: string | null; errorAt: Date | null }> {
-  const row = await inBusiness(async (_db, client) => (await client.query<{ whatsapp_alerts: boolean; alert_sent_at: Date | null; alert_error: string | null; alert_error_at: Date | null }>(
-    "select whatsapp_alerts, alert_sent_at, alert_error, alert_error_at from staff_whatsapp where business_id = $1 and user_id = $2 and address is not null",
+/** A person's WhatsApp alerts: on or off, free until when, paid when paused, and how the last one went. */
+export async function whatsappAlertState(businessId: string, userId: string): Promise<{ on: boolean; paid: boolean; freeUntil: Date | null; sentAt: Date | null; error: string | null; errorAt: Date | null }> {
+  const row = await inBusiness(async (_db, client) => (await client.query<{ whatsapp_alerts: boolean; paid_alerts: boolean; free_until: Date | null; alert_sent_at: Date | null; alert_error: string | null; alert_error_at: Date | null }>(
+    `select whatsapp_alerts, paid_alerts, alert_sent_at, alert_error, alert_error_at,
+            case when last_message_at > now() - interval '${FREE_WINDOW}' then last_message_at + interval '${FREE_WINDOW}' end as free_until
+     from staff_whatsapp where business_id = $1 and user_id = $2 and address is not null`,
     [businessId, userId],
   )).rows[0], businessId);
-  return { on: row?.whatsapp_alerts ?? false, sentAt: row?.alert_sent_at ?? null, error: row?.alert_error ?? null, errorAt: row?.alert_error_at ?? null };
+  return { on: row?.whatsapp_alerts ?? false, paid: row?.paid_alerts ?? false, freeUntil: row?.free_until ?? null, sentAt: row?.alert_sent_at ?? null, error: row?.alert_error ?? null, errorAt: row?.alert_error_at ?? null };
 }
 
-/** Turns a person's WhatsApp alerts on or off. False when their number isn't linked. */
-export async function setWhatsappAlerts(businessId: string, userId: string, on: boolean): Promise<boolean> {
+/** Turns a person's WhatsApp alerts on or off, and whether they're also sent (paid) once the free 24 hours run out. False when their number isn't linked. */
+export async function setWhatsappAlerts(businessId: string, userId: string, change: { on?: boolean; paid?: boolean }): Promise<boolean> {
   const { rowCount } = await inBusiness((_db, client) => client.query(
-    "update staff_whatsapp set whatsapp_alerts = $3 where business_id = $1 and user_id = $2 and address is not null", [businessId, userId, on]), businessId);
+    `update staff_whatsapp set whatsapp_alerts = coalesce($3, whatsapp_alerts), paid_alerts = coalesce($4, paid_alerts)
+     where business_id = $1 and user_id = $2 and address is not null`, [businessId, userId, change.on ?? null, change.paid ?? null]), businessId);
   return Boolean(rowCount);
+}
+
+/** They wrote to the business's number: the next 24 hours of alerts are free. */
+export async function openAlertWindow(businessId: string, address: string): Promise<void> {
+  await inBusiness((_db, client) => client.query("update staff_whatsapp set last_message_at = now() where business_id = $1 and address = $2", [businessId, address]), businessId);
 }
 
 /** A test alert to the person's own linked number. Null when sent, else why not. */
 export async function sendTestWhatsappAlert(business: Business, userId: string): Promise<string | null> {
-  const address = await inBusiness(async (_db, client) => (await client.query<{ address: string }>(
-    "select address from staff_whatsapp where business_id = $1 and user_id = $2 and address is not null", [business.id, userId])).rows[0]?.address, business.id);
-  if (!address) return "Link your WhatsApp number first.";
+  const [person] = await linkedPeople(business.id, [userId], false);
+  if (!person) return "Link your WhatsApp number first.";
   const name = (await getBusinessSettings(business.id))?.displayName ?? business.name;
-  const parameters = whatsappAlertParameters(name, { title: "A test alert", body: "real alerts look like this: a customer waiting, a new order, a booking request or a callback to make" }, consoleLink(business.id, { sessionId: null }));
-  return sendWhatsappAlert(business.id, userId, address, parameters);
+  const alert = { title: "A test alert", body: "real alerts look like this: a customer waiting, a new order, a booking request or a callback to make" };
+  const link = consoleLink(business.id, { sessionId: null });
+  const problem = await sendWhatsappAlert(business.id, person, { text: whatsappAlertText(name, alert, link), parameters: whatsappAlertParameters(name, alert, link) });
+  if (problem === "paused") return "Your free 24 hours aren't open: send ON from your WhatsApp to the business's WhatsApp number, then try again.";
+  return problem;
+}
+
+/**
+ * An hour before a person's free 24 hours run out, a free reminder to reply
+ * ON (once each time). Every few minutes, for every business.
+ */
+export async function sweepAlertWindows(): Promise<number> {
+  if (!settings.graphVersion) return 0;
+  let reminded = 0;
+  for (const business of await everyBusiness()) {
+    if (business.status === "paused") continue;
+    try {
+      const due = await inBusiness(async (_db, client) => (await client.query<{ address: string }>(
+        `update staff_whatsapp set renew_reminded_at = now()
+         where business_id = $1 and address is not null and whatsapp_alerts
+           and last_message_at <= now() - interval '22 hours 55 minutes' and last_message_at > now() - interval '23 hours 40 minutes'
+           and (renew_reminded_at is null or renew_reminded_at < last_message_at)
+         returning address`, [business.id])).rows, business.id);
+      if (due.length === 0) continue;
+      const connection = await connectionFor(business.id);
+      if (!connection) continue;
+      const name = (await getBusinessSettings(business.id))?.displayName ?? business.name;
+      const target = { version: settings.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken };
+      for (const { address } of due) {
+        const sent = await sendText(target, address, `Your WhatsApp alerts for ${name} pause in about an hour. Reply *ON* to keep them coming, free, for another 24 hours.`);
+        if (sent.ok) reminded++;
+      }
+    } catch (error) {
+      console.error(`[alerts] ${business.id} WhatsApp alert reminders failed:`, error);
+    }
+  }
+  return reminded;
 }

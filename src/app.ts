@@ -20,7 +20,7 @@ import { sweepWhatsapp } from "./channels/whatsapp/worker.ts";
 import { configureHandoffs, sweepUnclaimedHandoffs } from "./conversations/handoff.ts";
 import { deleteExpiredConversations } from "./conversations/retention.ts";
 import { registerStaffConversationRoutes } from "./conversations/staff-routes.ts";
-import { configureTeamAlerts } from "./conversations/team-alerts.ts";
+import { configureTeamAlerts, sweepAlertWindows } from "./conversations/team-alerts.ts";
 import { registerConsoleRoutes } from "./console/routes.ts";
 import { describeDatabaseUrl } from "./db/connection.ts";
 import { assertAppRole, closePlatformDb, explainConnectionError, initPlatformDb, ownerPool } from "./db/platform-db.ts";
@@ -411,6 +411,8 @@ export async function startServer(config: PlatformConfig): Promise<{ server: Ser
       await sweepPendingPayments();
     }),
     ...(whatsapp ? [every("whatsapp", Number(process.env.WHATSAPP_SWEEP_INTERVAL_MS ?? "") || 5_000, () => sweepWhatsapp(whatsapp))] : []),
+    // The free reminder to reply ON, before a team member's free 24 hours of WhatsApp alerts run out.
+    ...(whatsapp ? [every("whatsapp alert reminders", Number(process.env.ALERT_REMINDER_INTERVAL_MS ?? "") || 5 * 60_000, () => sweepAlertWindows())] : []),
     // Busy times from connected calendars and iCal links in; confirmed bookings out to Google Calendar.
     every("calendars", Number(process.env.CALENDAR_SYNC_INTERVAL_MS ?? "") || 10 * 60_000, () => syncAllCalendars()),
     // Callbacks customers asked for: the team is reminded when one is due.

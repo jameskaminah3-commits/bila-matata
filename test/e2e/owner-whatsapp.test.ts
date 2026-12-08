@@ -58,7 +58,7 @@ async function link(from: string, token: string) {
 }
 
 before(async () => {
-  platform = await startPlatform({ port: PORT, env: { PUBLIC_BASE_URL: BASE, WHATSAPP_APP_SECRET: APP_SECRET, WHATSAPP_VERIFY_TOKEN: "verify-token-for-tests-123", WHATSAPP_BATCH_MS: "0" } });
+  platform = await startPlatform({ port: PORT, env: { PUBLIC_BASE_URL: BASE, WHATSAPP_APP_SECRET: APP_SECRET, WHATSAPP_VERIFY_TOKEN: "verify-token-for-tests-123", WHATSAPP_BATCH_MS: "0", ALERT_REMINDER_INTERVAL_MS: "300" } });
   api = apiFor(platform.base);
   platform.cli("create-staff.ts", ["--email", "ops@example.com", "--name", "Ops", "--platform-admin"], { STAFF_PASSWORD: PASSWORD });
   const ops = (await api("POST", "/v1/staff/login", { email: "ops@example.com", password: PASSWORD })).body.token;
@@ -167,39 +167,75 @@ test("an agent can ask, but not change; a customer writing to the same number st
   assert.equal((await api("GET", "/v1/staff/businesses/kibanda/owner-changes", undefined, agent)).status, 403, "the log is for managers");
 });
 
-test("alerts on WhatsApp: each person turns them on, tests them, and gets urgent ones from the business's number as its approved template", async () => {
+test("alerts on WhatsApp: free while the person wrote in the last 24 hours, a free reminder to reply ON, paused (or paid, if they chose) after", async () => {
   const templates = (to: string) => platform.log("whatsapp").filter((entry) => entry.to === to && entry.kind === "template").map((entry) => entry.template);
+  const alertsTo = (to: string) => texts(to).filter((text) => /Open it: /.test(text));
   const mine = async (token: string) => (await api("GET", "/v1/staff/businesses/kibanda/my-whatsapp", undefined, token)).body;
+  const age = (address: string, interval: string) => platform.db.query(`update staff_whatsapp set last_message_at = now() - interval '${interval}' where address = $1`, [address]);
+  // Each time a new customer: one already with the team gets no reply from Zaina.
+  let customers = 0;
+  const escalate = async () => { await whatsapp(`2547119990${10 + customers++}`, "TEST:escalate"); await new Promise((resolve) => setTimeout(resolve, 1500)); };
+
+  // The agent wrote to the business's number (the earlier test): free for 24 hours.
   assert.equal((await mine(agent)).alerts.on, false, "off until they turn it on");
-  assert.equal((await api("POST", "/v1/staff/businesses/kibanda/my-whatsapp/test-alert", {}, agent)).status, 200, "a test can be sent before turning them on");
+  assert.ok((await mine(agent)).alerts.free_until);
+  assert.equal((await api("POST", "/v1/staff/businesses/kibanda/my-whatsapp/test-alert", {}, agent)).status, 200);
+  const [test] = alertsTo(AGENT).slice(-1);
+  assert.match(test, /^\*A test alert\* · Kibanda Kitchen\nreal alerts look like this/);
+  assert.match(test, /Open it: .*\/app\/#\/b\/kibanda\/inbox$/);
+  assert.equal(templates(AGENT).length, 0, "a plain message: free, no template needed");
   assert.equal((await api("PATCH", "/v1/staff/businesses/kibanda/my-whatsapp", { alerts: true }, agent)).body.alerts.on, true);
-  const [test] = templates(AGENT).slice(-1);
-  assert.equal(test.name, "team_alert");
-  assert.equal(test.language, "en");
-  assert.equal(test.parameters.length, 3);
-  assert.equal(test.parameters[0], "Kibanda Kitchen");
-  assert.match(test.parameters[1], /^A test alert: real alerts look like this/);
-  assert.match(test.parameters[2], /\/app\/#\/b\/kibanda\/inbox$/);
-  assert.ok((await mine(agent)).alerts.sent_at);
 
-  // A customer needs the team: the agent (alerts on) gets it on WhatsApp; the owner (linked, alerts off) doesn't.
-  const before = { agent: templates(AGENT).length, owner: templates(OWNER).length };
-  await whatsapp(CUSTOMER, "TEST:escalate");
-  for (let i = 0; i < 50 && templates(AGENT).length === before.agent; i++) await new Promise((resolve) => setTimeout(resolve, 100));
-  const [alert] = templates(AGENT).slice(-1);
-  assert.equal(templates(AGENT).length, before.agent + 1);
-  assert.match(alert.parameters[1], /^A customer is waiting for you: /);
-  assert.match(alert.parameters[2], /\/app\/#\/b\/kibanda\/inbox\/[0-9a-f-]{36}$/);
-  assert.ok(alert.parameters.every((p: string) => !/[\n\t]/.test(p)), "one line each, as WhatsApp requires");
-  assert.equal(templates(OWNER).length, before.owner);
+  // A customer needs the team: the agent (on) gets it free; the owner (linked, off) doesn't.
+  const before = { agent: alertsTo(AGENT).length, owner: alertsTo(OWNER).length };
+  await escalate();
+  assert.equal(alertsTo(AGENT).length, before.agent + 1);
+  assert.match(alertsTo(AGENT).at(-1)!, /^\*A customer is waiting for you\* · Kibanda Kitchen\n/);
+  assert.match(alertsTo(AGENT).at(-1)!, /\/inbox\/[0-9a-f-]{36}$/);
+  assert.equal(alertsTo(OWNER).length, before.owner);
 
-  // Not approved yet: the person is told why, in plain words.
+  // An hour before the 24 hours run out: one free reminder to reply ON.
+  await age(AGENT, "23 hours");
+  for (let i = 0; i < 40 && !texts(AGENT).some((text) => /pause in about an hour/.test(text)); i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.match(texts(AGENT).at(-1)!, /^Your WhatsApp alerts for Kibanda Kitchen pause in about an hour\. Reply \*ON\*/);
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  assert.equal(texts(AGENT).filter((text) => /pause in about an hour/.test(text)).length, 1, "once");
+
+  // The 24 hours ran out: paused, nothing sent, nothing charged; phone and email alerts carry on.
+  await age(AGENT, "25 hours");
+  assert.equal((await mine(agent)).alerts.free_until, null);
+  const paused = alertsTo(AGENT).length;
+  await escalate();
+  assert.equal(alertsTo(AGENT).length, paused);
+  assert.equal(templates(AGENT).length, 0);
+  assert.match((await api("POST", "/v1/staff/businesses/kibanda/my-whatsapp/test-alert", {}, agent)).body.message, /free 24 hours aren't open: send ON/);
+
+  // Paid, because they chose it: the approved template, with its three blanks on one line each.
+  assert.equal((await api("PATCH", "/v1/staff/businesses/kibanda/my-whatsapp", { paid: true }, agent)).body.alerts.paid, true);
+  await escalate();
+  const [paid] = templates(AGENT).slice(-1);
+  assert.equal(paid.name, "team_alert");
+  assert.equal(paid.language, "en");
+  assert.equal(paid.parameters[0], "Kibanda Kitchen");
+  assert.match(paid.parameters[1], /^A customer is waiting for you: /);
+  assert.ok(paid.parameters.every((p: string) => !/[\n\t]/.test(p)));
+  await api("PATCH", "/v1/staff/businesses/kibanda/my-whatsapp", { paid: false }, agent);
+
+  // Reply ON: free for another 24 hours. OFF: off.
+  assert.match(await whatsapp(AGENT, "ON"), /^WhatsApp alerts for Kibanda Kitchen are on, free for the next 24 hours/);
+  assert.ok((await mine(agent)).alerts.free_until);
+  assert.match(await whatsapp(AGENT, "off"), /are off\. Reply ON/);
+  assert.equal((await mine(agent)).alerts.on, false);
+  assert.equal((await api("PATCH", "/v1/staff/businesses/kibanda/my-whatsapp", { alerts: "yes" }, agent)).status, 400);
+
+  // Paid, but Meta hasn't approved the template: told why, in plain words.
   await api("DELETE", "/v1/staff/businesses/kibanda/my-whatsapp", undefined, owner);
   await link("254700000132", owner);
+  await api("PATCH", "/v1/staff/businesses/kibanda/my-whatsapp", { paid: true }, owner);
+  await age("254700000132", "25 hours");
   const refused = await api("POST", "/v1/staff/businesses/kibanda/my-whatsapp/test-alert", {}, owner);
   assert.equal(refused.status, 409);
   assert.match(refused.body.message, /Meta hasn't approved the template "team_alert"/);
-  assert.equal((await api("PATCH", "/v1/staff/businesses/kibanda/my-whatsapp", { alerts: "yes" }, owner)).status, 400);
   await api("DELETE", "/v1/staff/businesses/kibanda/my-whatsapp", undefined, owner);
   await link(OWNER, owner);
 });

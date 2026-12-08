@@ -34,7 +34,7 @@ export function registerOwnerRoutes(app: Express, config: PlatformConfig): void 
       code_expires_at: mine.expiresAt,
       business_number: number?.displayPhoneNumber ?? null,
       whatsapp_connected: Boolean(number),
-      alerts: mine.address ? await whatsappAlertState(businessId, userId).then((a) => ({ on: a.on, sent_at: a.sentAt, error: a.error, error_at: a.errorAt })) : null,
+      alerts: mine.address ? await whatsappAlertState(businessId, userId).then((a) => ({ on: a.on, paid: a.paid, free_until: a.freeUntil, sent_at: a.sentAt, error: a.error, error_at: a.errorAt })) : null,
     };
   };
 
@@ -56,8 +56,12 @@ export function registerOwnerRoutes(app: Express, config: PlatformConfig): void 
   // Urgent alerts on the person's own linked WhatsApp (team-alerts.ts), and a test to see it works.
   app.patch(`${base}/my-whatsapp`, staff, requireBusinessRole("agent"), handle(async (req, res) => {
     const { business, user } = staffOf(req);
-    if (typeof req.body?.alerts !== "boolean") return res.status(400).json({ error: "invalid_alerts", message: "Say whether alerts are on." });
-    if (!(await setWhatsappAlerts(business!.id, user.id, req.body.alerts))) return res.status(409).json({ error: "not_linked", message: "Link your WhatsApp number first." });
+    const on = req.body?.alerts;
+    const paid = req.body?.paid;
+    if ((on !== undefined && typeof on !== "boolean") || (paid !== undefined && typeof paid !== "boolean") || (on === undefined && paid === undefined)) {
+      return res.status(400).json({ error: "invalid_alerts", message: "Say whether alerts are on (alerts) and whether paid ones are allowed (paid)." });
+    }
+    if (!(await setWhatsappAlerts(business!.id, user.id, { on, paid }))) return res.status(409).json({ error: "not_linked", message: "Link your WhatsApp number first." });
     res.json(await view(business!.id, user.id));
   }));
   app.post(`${base}/my-whatsapp/test-alert`, staff, requireBusinessRole("agent"), handle(async (req, res) => {

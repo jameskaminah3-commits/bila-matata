@@ -674,7 +674,7 @@ function AlertsDialog(props: { me: Me; businessId: string | null; onClose: () =>
 
 type MyWhatsapp = {
   linked_number: string | null; code: string | null; business_number: string | null; whatsapp_connected: boolean;
-  alerts: { on: boolean; sent_at: string | null; error: string | null; error_at: string | null } | null;
+  alerts: { on: boolean; paid: boolean; free_until: string | null; sent_at: string | null; error: string | null; error_at: string | null } | null;
 };
 
 /** Urgent alerts on the person's own WhatsApp (src/conversations/team-alerts.ts): link the number once, turn them on, test. */
@@ -711,6 +711,19 @@ function WhatsappAlerts(props: { businessId: string }) {
               label={`Send urgent alerts to my WhatsApp (${data.linked_number})`}
               onChange={(value) => void action.run(async () => { await api("PATCH", businessPath(props.businessId, "/my-whatsapp"), { alerts: value }); await mine.reload(); })}
             />
+            {alerts?.on ? (
+              alerts.free_until
+                ? <p className="small">Free until <strong>{new Date(alerts.free_until).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}</strong>. You'll get a reminder before then: reply <strong>ON</strong> to keep them free for another 24 hours.</p>
+                : <p className="message">{alerts.paid ? "Sent as paid messages now." : "Paused, so nothing is charged."} Send <strong>ON</strong> from your WhatsApp to {data.business_number ?? "the business's WhatsApp number"} to get them free for the next 24 hours.</p>
+            ) : null}
+            {alerts?.on ? (
+              <Toggle
+                checked={alerts.paid}
+                disabled={action.busy}
+                label="Also send them when paused (Meta charges for each; needs the team_alert template)"
+                onChange={(value) => void action.run(async () => { await api("PATCH", businessPath(props.businessId, "/my-whatsapp"), { paid: value }); await mine.reload(); })}
+              />
+            ) : null}
             {lastError ? <p className="message error">{lastError}</p> : alerts?.sent_at ? <p className="muted small">Last WhatsApp alert sent {new Date(alerts.sent_at).toLocaleString()}.</p> : null}
             {alerts?.on ? (
               <div className="actions start">
