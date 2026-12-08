@@ -44,6 +44,8 @@ import { listWhatsOn, localDay, whenOf } from "../whats-on/whats-on.ts";
 type Staff = { userId: string; name: string; role: string };
 
 const ALERTS_ON = /^\s*(on|alerts on|👍)\s*[.!]?\s*$/i;
+// "ok", "thanks" after an alert: it already renewed their free 24 hours; no answer needed.
+const THANKS = /^\s*(ok|okay|k|sawa|noted|thanks|thank you|thx|asante|asante sana|got it|seen)\s*[.!]?\s*$/i;
 const ALERTS_OFF = /^\s*(off|alerts off|stop alerts)\s*[.!]?\s*$/i;
 const YES = /^(yes|y|yes please|ndio|ndiyo|confirm|apply|sawa)[.! ]*$/i;
 const NO = /^(no|n|hapana|cancel|stop|don'?t)[.! ]*$/i;
@@ -151,6 +153,8 @@ async function answerOwner(ctx: WhatsappContext, business: Business, staff: Staf
   if (!(await remember(business.id, staff.userId, "owner", text || `(${message.kind})`, message.messageId))) return;
   const address = message.from;
   if (!text) return reply(ctx, business, staff, address, "I can read text messages here for now.");
+
+  if (THANKS.test(text)) return;
 
   // ON and OFF: their WhatsApp alerts, decided here (never by the model).
   if (ALERTS_ON.test(text) || ALERTS_OFF.test(text)) {

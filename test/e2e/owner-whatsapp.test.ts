@@ -221,6 +221,17 @@ test("alerts on WhatsApp: free while the person wrote in the last 24 hours, a fr
   assert.ok(paid.parameters.every((p: string) => !/[\n\t]/.test(p)));
   await api("PATCH", "/v1/staff/businesses/kibanda/my-whatsapp", { paid: false }, agent);
 
+  // "ok" after an alert: no answer (and no model), but their free 24 hours start again.
+  await age(AGENT, "25 hours");
+  const quiet = texts(AGENT).length;
+  const ok = { object: "whatsapp_business_account", entry: [{ id: "900800700888", changes: [{ field: "messages", value: { messaging_product: "whatsapp", metadata: { display_phone_number: "254700500888", phone_number_id: NUMBER_ID }, contacts: [{ wa_id: AGENT, profile: { name: "Otieno" } }], messages: [{ from: AGENT, id: `wamid.ok-${Date.now()}`, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: "ok" } }] } }] }] };
+  const raw = JSON.stringify(ok);
+  await fetch(`${BASE}/v1/whatsapp/webhook`, { method: "POST", headers: { "content-type": "application/json", "x-hub-signature-256": `sha256=${createHmac("sha256", APP_SECRET).update(raw).digest("hex")}` }, body: raw });
+  for (let i = 0; i < 30 && !(await mine(agent)).alerts.free_until; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.ok((await mine(agent)).alerts.free_until);
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  assert.equal(texts(AGENT).length, quiet, "no answer to ok");
+
   // Reply ON: free for another 24 hours. OFF: off.
   assert.match(await whatsapp(AGENT, "ON"), /^WhatsApp alerts for Kibanda Kitchen are on, free for the next 24 hours/);
   assert.ok((await mine(agent)).alerts.free_until);
