@@ -1,10 +1,15 @@
 // src/studio/demo.ts
 //
 // The home page's demonstration: one conversation, seen from both sides at
-// once. On the left, the customer's phone; on the right, the business's
-// side (what Zaina does behind the reply, the alert on the owner's phone,
-// and the record in the dashboard). It plays by itself, can be paused and
-// replayed, and switches between kinds of business.
+// once. On the left, the phone; on the right, the business's side (what
+// Zaina does behind the reply, the alert on the owner's phone, and the record
+// in the dashboard). Four kinds of business (restaurant and club, hotel and
+// stays, salon and clinic, shop and wholesale), each seen two ways: the
+// guest's (browsing the menu or catalogue, booking or ordering, questions at
+// any hour) and the owner's (a change made from WhatsApp, applied only on
+// YES, and the team alert that arrives on WhatsApp for free). Each kind ends
+// with a button that opens the same roleplay on the studio's real WhatsApp.
+// It plays by itself, can be paused and replayed.
 //
 // It is a demonstration with example businesses, and says so. Everything
 // in it is something Zaina does: she answers from the business's own
@@ -15,42 +20,138 @@
 // The page is complete without script: every step is in the HTML. The
 // script (DEMO_JS) hides the steps and plays them back in order.
 
+import { STUDIO, whatsappLink } from "./brand.ts";
+
 const esc = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (char) => (
   { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char] as string
 ));
 
 type Tone = "ok" | "warn" | "info";
+/** A short list in a message: dishes, rooms, services or stock, each with its price. */
+type Card = { items: Array<[string, string]>; foot?: string };
 type Step =
-  | { pane: "chat"; from: "customer" | "zaina" | "staff"; text: string; who?: string; pay?: string }
+  | { pane: "chat"; from: "customer" | "zaina" | "staff"; text: string; who?: string; pay?: string; card?: Card; after?: string }
   | { pane: "chat"; from: "note"; text: string }
+  | { pane: "chat"; from: "alert"; title: string; text: string }
   | { pane: "work"; text: string }
   | { pane: "alert"; title: string; text: string }
   | { pane: "status"; text: string; tone: Tone }
   | { pane: "record"; kind: string; title: string; status: string; tone: Tone; lines: Array<[string, string]>; foot?: string };
 
+type IndustryId = "restaurant" | "hotel" | "salon" | "shop";
 type Scene = {
   id: string;
-  tab: string;
-  plan: "Starter" | "Full" | "Every";
+  industry: IndustryId;
+  /** The guest's side of a conversation, or the owner running the business from WhatsApp. */
+  side: "guest" | "owner";
+  plan: "Starter" | "Full" | "Starter and Full";
   business: string;
   /** Her role on that business's team. */
   role: string;
   what: string;
+  /** Who is writing: the customer, or "You" (the owner). */
   customer: string;
+  /** Where the chat happens, as the dashboard shows it. */
+  channel: string;
   time: string;
   result: string;
   steps: Step[];
 };
 
+/**
+ * The four kinds of business, each with a roleplay a visitor can try on the
+ * studio's real WhatsApp: the message arrives typed, ending where they add
+ * their business's name, and the studio's Zaina plays it out (src/studio/roleplay.ts).
+ */
+export const DEMO_INDUSTRIES: Array<{ id: IndustryId; tab: string; kind: string; roleplay: string }> = [
+  { id: "restaurant", tab: "Restaurant & Club", kind: "restaurant or club", roleplay: "Hi Zaina, I'd like to try the roleplay for my restaurant or club. Be my receptionist: I'll write as a guest asking about the menu and ordering, then as the owner changing a price. My business is called " },
+  { id: "hotel", tab: "Hotel & Stays", kind: "hotel or stay", roleplay: "Hi Zaina, I'd like to try the roleplay for my hotel or stay. Be my receptionist: I'll write as a guest asking for a room, then as the owner closing some dates. My business is called " },
+  { id: "salon", tab: "Salon & Clinic", kind: "salon or clinic", roleplay: "Hi Zaina, I'd like to try the roleplay for my salon or clinic. Be my receptionist: I'll write as a client booking an appointment, then as the owner adding a service. My business is called " },
+  { id: "shop", tab: "Shop & Wholesale", kind: "shop or wholesale business", roleplay: "Hi Zaina, I'd like to try the roleplay for my shop or wholesale business. Be my receptionist: I'll write as a customer ordering with delivery, then as the owner changing a price. My business is called " },
+];
+
+/** The free team alert, as each owner scene ends: who got it on WhatsApp, and why it cost nothing. */
+const freeAlert = (who: string) => ({ pane: "alert" as const, title: "Team alerts sent", text: `WhatsApp to you and your ${who}, free: both messaged the business number in the last 24 hours. Phone and email too.` });
+const renewal = { pane: "work" as const, text: "An hour before a teammate's free 24 hours run out, Zaina reminds them to reply ON" };
+
 const SCENES: Scene[] = [
   {
+    id: "restaurant",
+    industry: "restaurant",
+    side: "guest",
+    plan: "Full",
+    business: "Tamarind Grill & Lounge",
+    role: "Reservations & orders host",
+    what: "A late-night guest browses the menu, orders to the table and asks what's on",
+    customer: "Kevin",
+    channel: "QR menu chat · table 12",
+    time: "Saturday, 11:48 pm",
+    result: "An order for the bar and kitchen near midnight, with nobody needed to take it.",
+    steps: [
+      { pane: "status", text: "Zaina is answering", tone: "info" },
+      { pane: "chat", from: "customer", text: "Hi, are you still serving? What cocktails do you have?" },
+      { pane: "work", text: "Found your hours: kitchen and bar open until 2 am on Saturdays" },
+      { pane: "work", text: "Opened your live menu: 8 cocktails in stock tonight" },
+      { pane: "chat", from: "zaina", text: "Hi Kevin, yes, we're serving until 2 am. Tonight's cocktails:", card: { items: [["Dawa", "KSh 650"], ["Passion mojito", "KSh 750"], ["Tamarind sour", "KSh 800"]], foot: "The full menu, with photos, is on our page." } },
+      { pane: "chat", from: "customer", text: "2 passion mojitos and a nyama choma platter to table 12 please" },
+      { pane: "work", text: "Found “Nyama choma platter” on your menu: KSh 2,400" },
+      { pane: "work", text: "Placed the order for table 12: KSh 3,900 in total" },
+      { pane: "chat", from: "zaina", text: "Done: 2 passion mojitos and a nyama choma platter for table 12, KSh 3,900 in total. The bar and kitchen have it now, and you can pay at the table." },
+      { pane: "status", text: "Order placed", tone: "ok" },
+      { pane: "alert", title: "A new order to prepare", text: "Table 12 · 2 passion mojitos, 1 nyama choma platter · KSh 3,900" },
+      { pane: "chat", from: "customer", text: "Is there live music tonight?" },
+      { pane: "work", text: "Found What's on: live band from 10 pm" },
+      { pane: "chat", from: "zaina", text: "There is: the live band plays from 10 pm until late. Enjoy your night!" },
+      {
+        pane: "record", kind: "Order", title: "Table 12 · KSh 3,900", status: "Preparing", tone: "ok",
+        lines: [["Items", "2 passion mojitos, 1 nyama choma platter"], ["Table", "12, from the QR menu"], ["Total", "KSh 3,900"], ["Payment", "At the table"]],
+        foot: "On your Orders page, with the time it came in.",
+      },
+    ],
+  },
+  {
+    id: "restaurant-owner",
+    industry: "restaurant",
+    side: "owner",
+    plan: "Starter and Full",
+    business: "Tamarind Grill & Lounge",
+    role: "your assistant",
+    what: "Change a price in one WhatsApp message, then get the next order on WhatsApp, free",
+    customer: "You",
+    channel: "WhatsApp · Manage from WhatsApp",
+    time: "Saturday, 4:10 pm",
+    result: "A price changed in one message, and the next order on the team's WhatsApp at no charge.",
+    steps: [
+      { pane: "status", text: "Zaina is your assistant", tone: "info" },
+      { pane: "chat", from: "customer", text: "Change the price of the nyama choma platter to 2,600" },
+      { pane: "work", text: "Matched “Nyama choma platter” on your menu: KSh 2,400 now" },
+      { pane: "chat", from: "zaina", text: "Here's the change: Nyama choma platter, KSh 2,400 → KSh 2,600. It shows on your menu and in my answers at once. Reply YES to apply, or NO to cancel." },
+      { pane: "status", text: "Waiting for your YES", tone: "warn" },
+      { pane: "chat", from: "customer", text: "YES" },
+      { pane: "work", text: "Applied, and noted who said YES and when" },
+      { pane: "chat", from: "zaina", text: "Done: the nyama choma platter is now KSh 2,600, live on your menu." },
+      { pane: "status", text: "Applied", tone: "ok" },
+      { pane: "chat", from: "note", text: "Later: a guest orders at table 7" },
+      { pane: "chat", from: "alert", title: "A new order to prepare", text: "Table 7 · 2 tamarind sours, 1 nyama choma platter · KSh 4,200" },
+      freeAlert("floor supervisor"),
+      renewal,
+      {
+        pane: "record", kind: "Change from WhatsApp", title: "Nyama choma platter · price", status: "Applied", tone: "ok",
+        lines: [["Was", "KSh 2,400"], ["Now", "KSh 2,600"], ["Asked by", "You, on WhatsApp"], ["Confirmed", "YES at 4:11 pm"]],
+        foot: "Every change made from WhatsApp is listed, with who said YES.",
+      },
+    ],
+  },
+  {
     id: "hotel",
-    tab: "Hotel or stay",
+    industry: "hotel",
+    side: "guest",
     plan: "Full",
     business: "Palm Cove Stays",
     role: "Guest experience host",
     what: "A late-night enquiry becomes a confirmed, paid stay",
     customer: "Grace",
+    channel: "WhatsApp · in your inbox",
     time: "Friday, 11:20 pm",
     result: "Booked and paid at 11 pm. Your team found it confirmed, with the deposit in, when they woke up.",
     steps: [
@@ -58,7 +159,7 @@ const SCENES: Scene[] = [
       { pane: "chat", from: "customer", text: "Hello, do you have a room for 4 from 12th to 15th December? Two adults and two kids." },
       { pane: "work", text: "Found “Sea-view family room” on your rooms: sleeps 4, KSh 14,000 a night" },
       { pane: "work", text: "Checked 12–15 December against your bookings and your other calendars: free" },
-      { pane: "chat", from: "zaina", text: "Hi, welcome to Palm Cove! Yes, our sea-view family room is free 12–15 December and sleeps four. For 3 nights it is KSh 42,000 in total, breakfast included. Shall I hold it for you?" },
+      { pane: "chat", from: "zaina", text: "Hi, welcome to Palm Cove! For four of you, 12–15 December, these are free:", card: { items: [["Sea-view family room · sleeps 4", "KSh 14,000 a night"], ["Two garden doubles", "KSh 9,000 a night each"]] }, after: "The family room suits you best. For 3 nights it is KSh 42,000 in total, breakfast included. Shall I hold it for you?" },
       { pane: "chat", from: "customer", text: "Yes please. Is there parking? And what time is check-in?" },
       { pane: "work", text: "Found in your information: free parking, check-in from 2 pm" },
       { pane: "chat", from: "zaina", text: "There's free parking, and check-in is from 2 pm. May I have your name and a number to hold the room?" },
@@ -78,54 +179,57 @@ const SCENES: Scene[] = [
     ],
   },
   {
-    id: "soldout",
-    tab: "Sold-out dates",
-    plan: "Full",
-    business: "Baobab Ridge Lodge",
-    role: "Guest experience host",
-    what: "The room is taken, and the guest still books",
-    customer: "Daniel",
-    time: "Sunday, 9:05 pm",
-    result: "A sold-out date didn't lose the guest: Zaina offered what you really had, and he booked it.",
+    id: "hotel-owner",
+    industry: "hotel",
+    side: "owner",
+    plan: "Starter and Full",
+    business: "Palm Cove Stays",
+    role: "your assistant",
+    what: "Close dates in one WhatsApp message, then get the next booking on WhatsApp, free",
+    customer: "You",
+    channel: "WhatsApp · Manage from WhatsApp",
+    time: "Monday, 9:00 am",
+    result: "Sold-out dates closed in one message, and the next booking on the team's WhatsApp at no charge.",
     steps: [
-      { pane: "status", text: "Zaina is answering", tone: "info" },
-      { pane: "chat", from: "customer", text: "Is the garden suite free 24 to 27 December? Two adults." },
-      { pane: "work", text: "Checked 24–27 December: the garden suite is booked" },
-      { pane: "work", text: "Looked for the nearest fit: courtyard room free 24–27 December (KSh 9,000 a night); garden suite free from 27 December" },
-      { pane: "chat", from: "zaina", text: "That's a popular week: the garden suite is taken 24–27 December. I can offer our courtyard room for the same dates at KSh 9,000 a night, KSh 27,000 for 3 nights, or the garden suite from 27 December. Which would you prefer?" },
-      { pane: "chat", from: "customer", text: "The courtyard room is fine." },
-      { pane: "chat", from: "zaina", text: "Lovely choice. May I have your name and a number to hold it?" },
-      { pane: "chat", from: "customer", text: "Daniel Mwangi, 0700 000 654" },
-      { pane: "work", text: "Held the courtyard room (24–27 December) and sent your own payment link for the KSh 8,100 deposit" },
-      { pane: "chat", from: "zaina", text: "Thank you, Daniel. It's held for you. Pay the deposit to confirm:", pay: "Pay KSh 8,100 · M-Pesa or card" },
-      { pane: "chat", from: "note", text: "Daniel paid KSh 8,100 by card" },
-      { pane: "status", text: "Booked", tone: "ok" },
-      { pane: "alert", title: "New booking confirmed", text: "Daniel Mwangi · 24–27 Dec · Courtyard room · KSh 8,100 deposit paid" },
-      { pane: "chat", from: "zaina", text: "You're confirmed, Daniel: courtyard room, 24–27 December. See you then!" },
+      { pane: "status", text: "Zaina is your assistant", tone: "info" },
+      { pane: "chat", from: "customer", text: "We're fully booked 24 to 26 December" },
+      { pane: "work", text: "Checked 24–26 December: 3 rooms still showed as free" },
+      { pane: "chat", from: "zaina", text: "Here's the change: close 24–26 December for every room. Guests asking for those dates will be offered the nearest free dates instead. Reply YES to apply, or NO to cancel." },
+      { pane: "status", text: "Waiting for your YES", tone: "warn" },
+      { pane: "chat", from: "customer", text: "YES" },
+      { pane: "work", text: "Applied, and noted who said YES and when" },
+      { pane: "chat", from: "zaina", text: "Done: 24–26 December are closed. I'll offer the 27th onwards to anyone who asks." },
+      { pane: "status", text: "Applied", tone: "ok" },
+      { pane: "chat", from: "note", text: "That evening: a guest books 27–30 December" },
+      { pane: "chat", from: "alert", title: "New booking confirmed", text: "Daniel Mwangi · 27–30 Dec · Courtyard room · KSh 8,100 deposit paid" },
+      freeAlert("front desk"),
+      renewal,
       {
-        pane: "record", kind: "Booking", title: "Courtyard room · 24–27 Dec", status: "Confirmed", tone: "ok",
-        lines: [["Guest", "Daniel Mwangi · 0700 000 654"], ["Party", "2 adults · 3 nights"], ["Total", "KSh 27,000"], ["Deposit", "KSh 8,100 paid by card"]],
-        foot: "Instead of a lost guest: a booking on your calendar.",
+        pane: "record", kind: "Change from WhatsApp", title: "24–26 December · every room", status: "Closed", tone: "ok",
+        lines: [["Before", "3 rooms free"], ["Now", "Fully booked"], ["Asked by", "You, on WhatsApp"], ["Confirmed", "YES at 9:01 am"]],
+        foot: "Every change made from WhatsApp is listed, with who said YES.",
       },
     ],
   },
   {
     id: "salon",
-    tab: "Salon booking",
+    industry: "salon",
+    side: "guest",
     plan: "Full",
     business: "Amani Hair Studio",
     role: "Client care host",
     what: "A late-night enquiry becomes a paid booking",
     customer: "Wanjiru",
+    channel: "Website chat · in your inbox",
     time: "Saturday, 11:42 pm",
     result: "Booked and paid while the owner slept. Staff time spent: none.",
     steps: [
       { pane: "status", text: "Zaina is answering", tone: "info" },
-      { pane: "chat", from: "customer", text: "Hi, do you have a slot for knotless braids this Saturday?" },
-      { pane: "work", text: "Found “Knotless braids” in your services: KSh 3,500, about 4 hours" },
+      { pane: "chat", from: "customer", text: "Hi, do you have a slot for braids this Saturday? What do you charge?" },
+      { pane: "work", text: "Opened your services: 3 kinds of braids, with prices and times" },
       { pane: "work", text: "Checked your calendar for Saturday: 10:00 am and 2:30 pm are free" },
-      { pane: "chat", from: "zaina", text: "Hi! Yes, Saturday has 10:00 am and 2:30 pm free. Knotless braids are KSh 3,500 and take about 4 hours. Which time suits you?" },
-      { pane: "chat", from: "customer", text: "10 am. Do you also do a wash before?" },
+      { pane: "chat", from: "zaina", text: "Hi! Saturday has 10:00 am and 2:30 pm free. Our braids:", card: { items: [["Knotless braids · about 4 hours", "KSh 3,500"], ["Box braids · about 5 hours", "KSh 4,000"], ["Cornrows · about 2 hours", "KSh 1,500"]] }, after: "Which style and time suits you?" },
+      { pane: "chat", from: "customer", text: "Knotless at 10 am. Do you also do a wash before?" },
       { pane: "work", text: "Found the extra on your price list: Wash & treatment, KSh 500" },
       { pane: "chat", from: "zaina", text: "We do: a wash & treatment is KSh 500, and you can add it on the day. Shall I book 10:00 am for you? I just need your name and number." },
       { pane: "chat", from: "customer", text: "Yes please. Wanjiru, 0700 000 123" },
@@ -144,98 +248,101 @@ const SCENES: Scene[] = [
     ],
   },
   {
-    id: "restaurant",
-    tab: "Restaurant table",
-    plan: "Full",
-    business: "Tamarind Grill",
-    role: "Reservations host",
-    what: "A group table, with a menu question answered on the way",
-    customer: "Kevin",
-    time: "Thursday, 3:15 pm",
-    result: "A table for six booked in under a minute, during the lunch rush.",
+    id: "salon-owner",
+    industry: "salon",
+    side: "owner",
+    plan: "Starter and Full",
+    business: "Amani Hair Studio",
+    role: "your assistant",
+    what: "Add a service in one WhatsApp message, then hear on WhatsApp when a client needs you, free",
+    customer: "You",
+    channel: "WhatsApp · Manage from WhatsApp",
+    time: "Tuesday, 7:45 am",
+    result: "A new service bookable in one message, and the team told on WhatsApp the moment a client needed a person.",
     steps: [
-      { pane: "status", text: "Zaina is answering", tone: "info" },
-      { pane: "chat", from: "customer", text: "Table for 6 tomorrow evening? Two of us are vegetarian." },
-      { pane: "work", text: "Checked tomorrow's tables for 6: 7:00 pm and 8:30 pm are free" },
-      { pane: "work", text: "Searched your menu: 5 vegetarian mains, listed in your information" },
-      { pane: "chat", from: "zaina", text: "Yes! For six tomorrow we have 7:00 pm or 8:30 pm. And the menu has five vegetarian mains, including the coconut bean curry and grilled halloumi. Which time shall I hold?" },
-      { pane: "chat", from: "customer", text: "7pm. It's a birthday, can we bring a cake?" },
-      { pane: "work", text: "Found your policy: own cakes welcome, no cakeage fee" },
-      { pane: "chat", from: "zaina", text: "Of course, cakes are welcome and there's no fee. May I have a name and number for the booking?" },
-      { pane: "chat", from: "customer", text: "Kevin 0700 000 456" },
-      { pane: "work", text: "Created the booking: 6 people, Friday 7:00 pm, note “birthday, bringing a cake”" },
-      { pane: "status", text: "Booked", tone: "ok" },
-      { pane: "chat", from: "zaina", text: "You're booked, Kevin: a table for six on Friday at 7:00 pm. I've told the team it's a birthday. See you tomorrow!" },
-      { pane: "alert", title: "New booking confirmed", text: "Kevin · Fri 7:00 pm · Table for 6 · birthday, bringing a cake" },
+      { pane: "status", text: "Zaina is your assistant", tone: "info" },
+      { pane: "chat", from: "customer", text: "Add a new service: kids' braids, 1,500" },
+      { pane: "work", text: "Checked your services: no kids' braids yet, so this is a new one under Braids" },
+      { pane: "chat", from: "zaina", text: "Here's the change: a new service under Braids, Kids' braids, KSh 1,500. Clients can ask for it and book it at once. Reply YES to apply, or NO to cancel." },
+      { pane: "status", text: "Waiting for your YES", tone: "warn" },
+      { pane: "chat", from: "customer", text: "YES" },
+      { pane: "work", text: "Applied, and noted who said YES and when" },
+      { pane: "chat", from: "zaina", text: "Done: kids' braids, KSh 1,500, is on your services now." },
+      { pane: "status", text: "Applied", tone: "ok" },
+      { pane: "chat", from: "note", text: "Later: a client asks something only your team can answer" },
+      { pane: "chat", from: "alert", title: "A customer is waiting for you", text: "Achieng asks if you can do braids for a bridal party of 6 on 20 December" },
+      freeAlert("senior stylist"),
+      renewal,
       {
-        pane: "record", kind: "Booking", title: "Table for 6 · Fri 7:00 pm", status: "Confirmed", tone: "ok",
-        lines: [["Customer", "Kevin · 0700 000 456"], ["Guests", "6 (2 vegetarian)"], ["Note", "Birthday, bringing a cake"]],
-        foot: "In your bookings and on your calendar.",
+        pane: "record", kind: "Change from WhatsApp", title: "Kids' braids · new service", status: "Added", tone: "ok",
+        lines: [["Price", "KSh 1,500"], ["Section", "Braids"], ["Asked by", "You, on WhatsApp"], ["Confirmed", "YES at 7:46 am"]],
+        foot: "Every change made from WhatsApp is listed, with who said YES.",
       },
     ],
   },
   {
     id: "shop",
-    tab: "Shop enquiry",
-    plan: "Starter",
-    business: "Pwani Furniture",
+    industry: "shop",
+    side: "guest",
+    plan: "Full",
+    business: "Pwani Wholesalers",
     role: "Sales host",
-    what: "A price question becomes a lead your team can close",
+    what: "A trader checks stock, orders with delivery and pays by M-Pesa before you open",
     customer: "Brian",
-    time: "Sunday, 8:05 am",
-    result: "A ready-to-close lead on a Sunday morning, with everything your team needs to call back.",
+    channel: "WhatsApp · in your inbox",
+    time: "Monday, 6:40 am",
+    result: "A paid wholesale order before the doors opened, with the stock counted and delivery booked.",
     steps: [
       { pane: "status", text: "Zaina is answering", tone: "info" },
-      { pane: "chat", from: "customer", text: "How much is the 6-seater dining table? Do you deliver to Westlands?" },
-      { pane: "work", text: "Found it on your price list: 6-seater dining table, KSh 48,000" },
-      { pane: "work", text: "Searched your information: delivery within Nairobi, KSh 1,500" },
-      { pane: "chat", from: "zaina", text: "Good morning! The 6-seater dining table is KSh 48,000, and yes, we deliver to Westlands for KSh 1,500. It comes in mahogany or mvule. Which finish would suit your home?" },
-      { pane: "chat", from: "customer", text: "Mahogany. Can I pay in two instalments?" },
-      { pane: "work", text: "Searched your information: no payment plans listed. Not guessing: the team will confirm." },
-      { pane: "chat", from: "zaina", text: "Mahogany is a beautiful choice. Instalments are agreed by the team, so I'll let them confirm rather than guess. May I have your name and number? I'll pass everything on, so you won't have to repeat yourself." },
-      { pane: "chat", from: "customer", text: "Brian, 0700 000 789. Call after 10." },
-      { pane: "work", text: "Saved the lead with what he wants and when to call" },
-      { pane: "status", text: "Lead captured", tone: "ok" },
-      { pane: "chat", from: "zaina", text: "Done, Brian. The team has it all: the mahogany 6-seater, delivery to Westlands and two instalments. They'll call you on 0700 000 789 after 10. Send me the size of your dining space and I'll add it, so they can check the table fits." },
-      { pane: "alert", title: "New lead", text: "Brian wants: 6-seater dining table (mahogany), delivery to Westlands" },
+      { pane: "chat", from: "customer", text: "Morning. Do you have Golden Fry cooking oil 20L? I need 5." },
+      { pane: "work", text: "Found it in your catalogue: Golden Fry 20L, KSh 4,500, 12 in stock" },
+      { pane: "chat", from: "zaina", text: "Good morning! Yes, 12 are in stock. From the same shelf:", card: { items: [["Golden Fry cooking oil 20L", "KSh 4,500"], ["Pishori rice 25kg", "KSh 3,200"], ["Maize flour 2kg, bale of 12", "KSh 2,400"]] }, after: "5 jerricans of Golden Fry come to KSh 22,500. Collection or delivery?" },
+      { pane: "chat", from: "customer", text: "Delivery to Kariakor market. Can I pay half now and half on delivery?" },
+      { pane: "work", text: "Your delivery areas: Kariakor, KSh 300" },
+      { pane: "work", text: "Searched your information: no part-payments listed. Not guessing: the team will confirm." },
+      { pane: "work", text: "Placed the order, held 5 jerricans and sent your own payment link" },
+      { pane: "chat", from: "zaina", text: "Delivery to Kariakor is KSh 300, so the total is KSh 22,800. Part-payments are agreed by the team, so I'll let them confirm rather than guess. The 5 jerricans are held for you; to confirm now, pay in full:", pay: "Pay KSh 22,800 · M-Pesa or card" },
+      { pane: "chat", from: "note", text: "Brian paid KSh 22,800 by M-Pesa" },
+      { pane: "status", text: "Paid", tone: "ok" },
+      { pane: "alert", title: "An order was paid: prepare it", text: "Brian · 5 × Golden Fry 20L · delivery to Kariakor · KSh 22,800 paid" },
+      { pane: "chat", from: "zaina", text: "Payment received, Brian. Your 5 jerricans go out to Kariakor after we open at 7." },
       {
-        pane: "record", kind: "Lead", title: "Brian · 0700 000 789", status: "New", tone: "warn",
-        lines: [["Wants", "6-seater dining table, mahogany"], ["Delivery", "Westlands"], ["Asked", "Can he pay in two instalments?"], ["Call", "After 10 am"]],
-        foot: "One tap to call or WhatsApp him from your dashboard.",
+        pane: "record", kind: "Order", title: "Brian · KSh 22,800", status: "Paid", tone: "ok",
+        lines: [["Items", "5 × Golden Fry cooking oil 20L"], ["Delivery", "Kariakor · KSh 300"], ["Total", "KSh 22,800 paid by M-Pesa"], ["Stock", "7 left after this order"]],
+        foot: "Paid straight to your own account. The stock count went down by itself.",
       },
     ],
   },
   {
-    id: "takeover",
-    tab: "A person takes over",
-    plan: "Every",
-    business: "Baraka Dental Clinic",
-    role: "Patient care host",
-    what: "When a customer needs a person, your team steps in with the whole chat",
-    customer: "Aisha",
-    time: "Tuesday, 10:20 am",
-    result: "No dead end: Zaina knew what she didn't know, and your team closed it.",
+    id: "shop-owner",
+    industry: "shop",
+    side: "owner",
+    plan: "Starter and Full",
+    business: "Pwani Wholesalers",
+    role: "your assistant",
+    what: "Change a price and check stock from WhatsApp, then get payments to check on WhatsApp, free",
+    customer: "You",
+    channel: "WhatsApp · Manage from WhatsApp",
+    time: "Monday, 8:15 am",
+    result: "A price changed and stock checked without opening a laptop, and the next payment on the team's WhatsApp at no charge.",
     steps: [
-      { pane: "status", text: "Zaina is answering", tone: "info" },
-      { pane: "chat", from: "customer", text: "Hi, how much is teeth whitening?" },
-      { pane: "work", text: "Found it on your price list: Teeth whitening, KSh 12,000" },
-      { pane: "chat", from: "zaina", text: "Hello! Teeth whitening is KSh 12,000, and it takes about an hour. Would you like to come in this week?" },
-      { pane: "chat", from: "customer", text: "I have very sensitive teeth. Is it safe for me? I'd like to talk to someone." },
-      { pane: "work", text: "A clinical question, and she asked for a person: handing over" },
-      { pane: "status", text: "Waiting for your team", tone: "warn" },
-      { pane: "alert", title: "A customer is waiting", text: "Aisha asks if whitening is safe for sensitive teeth, and wants a person" },
-      { pane: "chat", from: "zaina", text: "That's one for our dental team, not for me to guess. I'm bringing someone in now, one moment." },
-      { pane: "work", text: "Mary opened the chat in the dashboard and took over" },
-      { pane: "status", text: "Mary is chatting", tone: "info" },
-      { pane: "chat", from: "staff", who: "Mary · Baraka Dental", text: "Hi Aisha, Mary here from the clinic. I can see your question. For sensitive teeth the dentist uses a gentler gel and checks you first. Shall I book you a 15-minute check on Thursday?" },
-      { pane: "chat", from: "customer", text: "Yes, Thursday afternoon works." },
-      { pane: "chat", from: "staff", who: "Mary · Baraka Dental", text: "Booked for Thursday 2:00 pm. See you then, Aisha!" },
-      { pane: "work", text: "Mary closed the chat when it was done" },
-      { pane: "status", text: "Closed by Mary", tone: "ok" },
+      { pane: "status", text: "Zaina is your assistant", tone: "info" },
+      { pane: "chat", from: "customer", text: "Golden Fry 20L is now 4,700. How many are left?" },
+      { pane: "work", text: "Matched “Golden Fry cooking oil 20L” in your catalogue: KSh 4,500, 7 in stock" },
+      { pane: "chat", from: "zaina", text: "7 are left after this morning's orders. Here's the change: Golden Fry cooking oil 20L, KSh 4,500 → KSh 4,700. Reply YES to apply, or NO to cancel." },
+      { pane: "status", text: "Waiting for your YES", tone: "warn" },
+      { pane: "chat", from: "customer", text: "YES" },
+      { pane: "work", text: "Applied, and noted who said YES and when" },
+      { pane: "chat", from: "zaina", text: "Done: Golden Fry 20L is now KSh 4,700 in your catalogue and in my answers." },
+      { pane: "status", text: "Applied", tone: "ok" },
+      { pane: "chat", from: "note", text: "Later: a customer pays with an M-Pesa code" },
+      { pane: "chat", from: "alert", title: "An M-Pesa code to check for an order", text: "Order PW-1042 · code QK7X3B2L9M · KSh 9,400" },
+      freeAlert("shop manager"),
+      renewal,
       {
-        pane: "record", kind: "Conversation", title: "Aisha · website chat", status: "Handled by Mary", tone: "ok",
-        lines: [["Asked", "Whitening price; safe for sensitive teeth?"], ["Zaina", "Quoted KSh 12,000, then handed over"], ["Mary", "Booked a check for Thu 2:00 pm"]],
-        foot: "The whole chat stays in your history.",
+        pane: "record", kind: "Change from WhatsApp", title: "Golden Fry cooking oil 20L · price", status: "Applied", tone: "ok",
+        lines: [["Was", "KSh 4,500"], ["Now", "KSh 4,700"], ["Asked by", "You, on WhatsApp"], ["Confirmed", "YES at 8:16 am"]],
+        foot: "Every change made from WhatsApp is listed, with who said YES.",
       },
     ],
   },
@@ -250,10 +357,18 @@ const waitFor = (step: Step): number => {
   if (step.pane === "status") return 350;
   if (step.pane === "alert") return 1700;
   if (step.pane === "record") return 2600;
-  return Math.min(3400, 1100 + step.text.length * 22);
+  if (step.pane === "chat" && step.from === "alert") return 2400;
+  const extra = step.pane === "chat" && "card" in step && step.card ? 900 + ("after" in step && step.after ? step.after.length * 18 : 0) : 0;
+  return Math.min(4600, 1100 + step.text.length * 22 + extra);
 };
 
+function renderCard(card: Card): string {
+  return `<span class="demo-card">${card.items.map(([name, price]) => `<span><b>${esc(name)}</b><i>${esc(price)}</i></span>`).join("")}${card.foot ? `<small>${esc(card.foot)}</small>` : ""}</span>`;
+}
+
 function renderScene(scene: Scene, first: boolean): string {
+  const owner = scene.side === "owner";
+  const industry = DEMO_INDUSTRIES.find((entry) => entry.id === scene.industry)!;
   const chat: string[] = [];
   const work: string[] = [];
   const alerts: string[] = [];
@@ -263,10 +378,14 @@ function renderScene(scene: Scene, first: boolean): string {
     const mark = `data-at="${at}" data-wait="${waitFor(step)}"`;
     if (step.pane === "chat" && step.from === "note") {
       chat.push(`<p class="demo-note" ${mark}>${TICK}${esc(step.text)}</p>`);
+    } else if (step.pane === "chat" && step.from === "alert") {
+      chat.push(`<p class="bubble wa-alert" ${mark} data-typing=""><small class="demo-who">${BELL}Team alert on WhatsApp · free</small><strong>${esc(step.title)}</strong> · ${esc(scene.business)}<br>${esc(step.text)}<span class="demo-link">Open it in your dashboard</span></p>`);
     } else if (step.pane === "chat") {
       const who = step.from === "staff" ? `<small class="demo-who">${esc(step.who ?? "The team")}</small>` : "";
+      const card = "card" in step && step.card ? renderCard(step.card) : "";
+      const after = "after" in step && step.after ? `<span class="demo-after">${esc(step.after)}</span>` : "";
       const pay = "pay" in step && step.pay ? `<span class="demo-pay">${esc(step.pay)}</span>` : "";
-      chat.push(`<p class="bubble ${step.from === "customer" ? "them" : step.from === "staff" ? "staff" : "zaina"}" ${mark} data-typing="${step.from === "customer" ? "" : step.from}">${who}${esc(step.text)}${pay}</p>`);
+      chat.push(`<p class="bubble ${step.from === "customer" ? "them" : step.from === "staff" ? "staff" : "zaina"}" ${mark} data-typing="${step.from === "customer" ? "" : step.from}">${who}${esc(step.text)}${card}${after}${pay}</p>`);
     } else if (step.pane === "work") {
       work.push(`<li ${mark}>${TICK}<span>${esc(step.text)}</span></li>`);
     } else if (step.pane === "alert") {
@@ -287,13 +406,16 @@ function renderScene(scene: Scene, first: boolean): string {
     const until = statuses[index + 1]?.at;
     return `<span class="demo-chip ${step.tone}" data-at="${at}" data-wait="${waitFor(step)}"${until !== undefined ? ` data-until="${until}" hidden` : ""}>${esc(step.text)}</span>`;
   }).join("");
-  return `<div class="demo-scene" id="demo-${scene.id}" data-scene="${scene.id}" data-steps="${scene.steps.length}" role="tabpanel" aria-labelledby="demo-tab-${scene.id}"${first ? "" : " data-later"}>
-      <p class="demo-what"><span class="demo-plan">${esc(scene.plan)} plan</span>${esc(scene.what)}</p>
+  const head = owner
+    ? `<strong>${esc(scene.business)} on WhatsApp</strong><span>Zaina, ${esc(scene.role)} · ${esc(scene.time)}</span>`
+    : `<strong>Zaina · ${esc(scene.role)}</strong><span>${esc(scene.business)} · ${esc(scene.time)}</span>`;
+  return `<div class="demo-scene" id="demo-${scene.id}" data-scene="${scene.id}" data-industry="${scene.industry}" data-side="${scene.side}" data-steps="${scene.steps.length}" role="tabpanel" aria-labelledby="demo-tab-${scene.industry}"${first ? "" : " data-later"}>
+      <p class="demo-what"><span class="demo-plan">${esc(scene.plan)} plan${scene.plan === "Starter and Full" ? "s" : ""}</span><span class="demo-side">${owner ? "Owner control & alerts" : "Guest experience"}</span>${esc(scene.what)}</p>
       <div class="demo-stage">
-        <figure class="demo-phone" aria-label="What the customer sees">
-          <figcaption>What your customer sees</figcaption>
+        <figure class="demo-phone" aria-label="${owner ? "What the owner sees on WhatsApp" : "What the customer sees"}">
+          <figcaption>${owner ? "What you see on WhatsApp" : "What your customer sees"}</figcaption>
           <div class="demo-screen">
-            <div class="chat-head"><span class="chat-face" aria-hidden="true"><img src="/site/zaina.svg" alt="" width="40" height="40" loading="lazy"></span><div><strong>Zaina · ${esc(scene.role)}</strong><span>${esc(scene.business)} · ${esc(scene.time)}</span></div></div>
+            <div class="chat-head"><span class="chat-face" aria-hidden="true"><img src="/site/zaina.svg" alt="" width="40" height="40" loading="lazy"></span><div>${head}</div></div>
             <div class="demo-chat" data-scroll>
               ${chat.join("\n              ")}
             </div>
@@ -301,11 +423,11 @@ function renderScene(scene: Scene, first: boolean): string {
           </div>
         </figure>
         <figure class="demo-desk" aria-label="What the business sees">
-          <figcaption>What you see</figcaption>
+          <figcaption>${owner ? "What you see behind it" : "What you see"}</figcaption>
           <div class="demo-panel" data-scroll>
             <div class="demo-row">
               <span class="chat-dot" aria-hidden="true">${esc(scene.customer[0])}</span>
-              <div><strong>${esc(scene.customer)}</strong><span>Website chat · in your inbox</span></div>
+              <div><strong>${esc(scene.customer)}</strong><span>${esc(scene.channel)}</span></div>
               <span class="demo-status">${chips}</span>
             </div>
             <div class="demo-block">
@@ -326,35 +448,43 @@ function renderScene(scene: Scene, first: boolean): string {
           </div>
         </figure>
       </div>
+      <div class="demo-try">
+        <p><strong>Your turn.</strong> On our real WhatsApp, ${esc(STUDIO.whatsappDisplay)}, Zaina becomes your ${esc(industry.kind)}'s receptionist: you write as a customer, then as the owner.</p>
+        <a class="btn btn-primary" href="${esc(whatsappLink(industry.roleplay))}" target="_blank" rel="noopener">Try this roleplay on your real WhatsApp</a>
+      </div>
     </div>`;
 }
 
-/** The demonstration section of the home page. */
+/** The demonstration section of the home page: four kinds of business, each seen by its guests and by its owner. */
 export function renderDemo(): string {
   return `<section class="demo band alt" id="demo" aria-labelledby="demo-title">
   <div class="wrap">
     <div class="section-head">
       <p class="eyebrow">See it work</p>
       <h2 id="demo-title">One conversation, both sides</h2>
-      <p>Watch a real kind of conversation play out: what your customer sees on their phone, and what happens on your side at the same moment. Pick a business like yours.</p>
+      <p>Pick a business like yours. Watch what your guests see, then how you run it from WhatsApp: a price changed with one YES, and alerts to your team for free. Then try it yourself on our real WhatsApp.</p>
     </div>
     <div class="demo-bar">
       <div class="demo-tabs" role="tablist" aria-label="Kind of business">
-        ${SCENES.map((scene, index) => `<button type="button" role="tab" id="demo-tab-${scene.id}" aria-controls="demo-${scene.id}" aria-selected="${index === 0 ? "true" : "false"}" data-demo-tab="${scene.id}">${esc(scene.tab)}</button>`).join("\n        ")}
+        ${DEMO_INDUSTRIES.map((industry, index) => `<button type="button" role="tab" id="demo-tab-${industry.id}" aria-controls="demo-${industry.id}" aria-selected="${index === 0 ? "true" : "false"}" data-demo-tab="${industry.id}">${esc(industry.tab)}</button>`).join("\n        ")}
       </div>
       <div class="demo-controls" data-demo-controls hidden>
         <button type="button" data-demo-play aria-label="Pause">Pause</button>
         <button type="button" data-demo-replay>Replay</button>
       </div>
     </div>
+    <div class="demo-modes" role="group" aria-label="Which side to watch" data-demo-modes hidden>
+      <button type="button" data-demo-mode="guest" aria-pressed="true">Guest experience</button>
+      <button type="button" data-demo-mode="owner" aria-pressed="false">Owner control &amp; alerts</button>
+    </div>
     <div class="demo-progress" aria-hidden="true"><span data-demo-progress></span></div>
     ${SCENES.map((scene, index) => renderScene(scene, index === 0)).join("\n    ")}
-    <p class="fine demo-fine">A demonstration with example businesses: the names, prices and times are examples. Want the real thing? <a href="#zaina" data-open-zaina>Chat with our own Zaina now</a>, or <a href="/start?service=zaina_full">get her for your business</a>.</p>
+    <p class="fine demo-fine">A demonstration with example businesses: the names, prices and times are examples. Want the real thing? <a href="#zaina" data-open-zaina>Chat with our own Zaina now</a>, message her on WhatsApp at <a href="${esc(whatsappLink("Hi Zaina, I'd like to see how you'd work for my business."))}" target="_blank" rel="noopener">${esc(STUDIO.whatsappDisplay)}</a>, or <a href="/start?service=zaina_full">get her for your business</a>.</p>
   </div>
 </section>`;
 }
 
-export const DEMO_SCENES = SCENES.map((scene) => ({ id: scene.id, plan: scene.plan, steps: scene.steps.length }));
+export const DEMO_SCENES = SCENES.map((scene) => ({ id: scene.id, industry: scene.industry, side: scene.side, plan: scene.plan, steps: scene.steps.length }));
 
 export const DEMO_CSS = String.raw`
 /* ── The two-sided demonstration ──────────────────────────────────── */
@@ -433,6 +563,23 @@ export const DEMO_CSS = String.raw`
 .demo-record p { margin-top: 8px; font-size: 0.82rem; color: var(--muted); }
 .demo-result { font-size: 0.9rem; font-weight: 650; color: var(--accent); padding-top: 12px; border-top: 1px dashed var(--line); margin-top: auto; }
 .demo-fine { margin-top: 22px; }
+.demo-modes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.demo-modes button { min-height: 38px; padding: 0 14px; border-radius: 999px; border: 1px dashed var(--line); background: transparent; color: var(--muted); font: inherit; font-size: 0.88rem; font-weight: 650; cursor: pointer; }
+.demo-modes button[aria-pressed="true"] { border-style: solid; border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.demo-side { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+.demo-card { display: grid; gap: 5px; margin: 8px 0 2px; padding: 9px 11px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); }
+.demo-card span { display: flex; justify-content: space-between; gap: 12px; font-size: 0.84rem; }
+.demo-card b { font-weight: 600; min-width: 0; }
+.demo-card i { font-style: normal; font-weight: 650; white-space: nowrap; color: var(--accent); }
+.demo-card small { font-size: 0.76rem; color: var(--muted); }
+.demo-after { display: block; margin-top: 8px; }
+.demo-chat .bubble.wa-alert { align-self: flex-start; background: var(--ok-soft); border: 1px solid var(--ok); border-bottom-left-radius: 5px; }
+.bubble.wa-alert .demo-who { display: flex; align-items: center; gap: 5px; color: var(--ok); }
+.bubble.wa-alert .demo-who svg { width: 13px; height: 13px; }
+.demo-link { display: block; margin-top: 6px; font-size: 0.8rem; font-weight: 650; color: var(--ok); text-decoration: underline; }
+.demo-try { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; margin-top: 16px; padding: 16px 18px; border-radius: 18px; border: 1px solid var(--line); background: var(--bg); }
+.demo-try p { margin: 0; max-width: 62ch; min-width: 0; font-size: 0.95rem; }
+@media (max-width: 560px) { .demo-try .btn { width: 100%; justify-content: center; } }
 .demo [data-at].demo-in { animation: demo-in 0.32s ease both; }
 @keyframes demo-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 @media (prefers-reduced-motion: reduce) {
@@ -447,6 +594,9 @@ export const DEMO_JS = String.raw`
   if (!root) return;
   var scenes = Array.prototype.slice.call(root.querySelectorAll(".demo-scene"));
   var tabs = Array.prototype.slice.call(root.querySelectorAll("[data-demo-tab]"));
+  var modes = Array.prototype.slice.call(root.querySelectorAll("[data-demo-mode]"));
+  var modeBar = root.querySelector("[data-demo-modes]");
+  var side = "guest";
   var controls = root.querySelector("[data-demo-controls]");
   var playButton = root.querySelector("[data-demo-play]");
   var replayButton = root.querySelector("[data-demo-replay]");
@@ -514,7 +664,9 @@ export const DEMO_JS = String.raw`
     clearTimeout(timer); timer = null; clearTyping();
     active = scene;
     scenes.forEach(function (other) { other.hidden = other !== scene; });
-    tabs.forEach(function (tab) { tab.setAttribute("aria-selected", tab.getAttribute("data-demo-tab") === scene.getAttribute("data-scene") ? "true" : "false"); });
+    side = scene.getAttribute("data-side") || "guest";
+    tabs.forEach(function (tab) { tab.setAttribute("aria-selected", tab.getAttribute("data-demo-tab") === scene.getAttribute("data-industry") ? "true" : "false"); });
+    modes.forEach(function (button) { button.setAttribute("aria-pressed", button.getAttribute("data-demo-mode") === side ? "true" : "false"); });
     if (fromStart) at = -1;
     show(scene, at, false);
     // With reduced motion nothing plays by itself: the whole conversation is shown, and Play steps through it.
@@ -523,9 +675,21 @@ export const DEMO_JS = String.raw`
     if (visible) timer = setTimeout(next, 500);
   }
 
+  // A kind of business and a side (the guest's, or the owner's) name one scene.
+  function sceneFor(industry, which) {
+    return root.querySelector('.demo-scene[data-industry="' + industry + '"][data-side="' + which + '"]');
+  }
   tabs.forEach(function (tab) {
     tab.addEventListener("click", function () {
-      var scene = root.querySelector('.demo-scene[data-scene="' + tab.getAttribute("data-demo-tab") + '"]');
+      var scene = sceneFor(tab.getAttribute("data-demo-tab"), side);
+      if (!scene) return;
+      playing = !calm;
+      start(scene, true);
+    });
+  });
+  modes.forEach(function (button) {
+    button.addEventListener("click", function () {
+      var scene = sceneFor(active.getAttribute("data-industry"), button.getAttribute("data-demo-mode"));
       if (!scene) return;
       playing = !calm;
       start(scene, true);
@@ -542,6 +706,7 @@ export const DEMO_JS = String.raw`
   replayButton.addEventListener("click", function () { playing = true; start(active, true); });
 
   controls.hidden = false;
+  if (modeBar) modeBar.hidden = false;
   start(active, true);
   // It plays while it is on screen, and waits while it isn't.
   if ("IntersectionObserver" in window) {

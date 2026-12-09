@@ -38,12 +38,13 @@ Everywhere in Kenya, and online worldwide. Most set-ups are done remotely: a cal
 
 ## How to reach us
 
-- WhatsApp or call: +254 707 255 598
+- WhatsApp: +254 752 860756 (Zaina answers there at any hour, and the team follows up)
+- Call: +254 707 255 598
 - Email: hello@bilamatata.com
 - Website: https://bilamatata.com
 - Book a free consultation: https://bilamatata.com/start
 
-The team replies on WhatsApp during working hours, Monday to Saturday. Zaina answers on the website at any hour and passes your details to the team.
+Zaina answers on WhatsApp and on the website at any hour and passes your details to the team. The team replies and takes calls during working hours, Monday to Saturday.
 
 ## Client login and payments
 

@@ -23,7 +23,7 @@ export const PAY_MESSAGES: Record<string, { tone: "ok" | "error" | "info"; text:
   pending: { tone: "info", text: "We're waiting for your payment to be confirmed. This page updates as soon as it is; you don't need to pay again." },
 };
 
-const helpLine = (reference?: string) => `<p class="help">Need help with a payment? WhatsApp or call <a href="${esc(whatsappLink(`Hello Bila Matata, I need help paying${reference ? ` invoice ${reference}` : " an invoice"}.`))}" rel="noopener">${esc(STUDIO.phoneDisplay)}</a> or email <a href="mailto:${esc(STUDIO.email)}">${esc(STUDIO.email)}</a>.</p>`;
+const helpLine = (reference?: string) => `<p class="help">Need help with a payment? WhatsApp <a href="${esc(whatsappLink(`Hello Bila Matata, I need help paying${reference ? ` invoice ${reference}` : " an invoice"}.`))}" rel="noopener">${esc(STUDIO.whatsappDisplay)}</a>, call <a href="tel:${esc(STUDIO.phone)}">${esc(STUDIO.phoneDisplay)}</a> or email <a href="mailto:${esc(STUDIO.email)}">${esc(STUDIO.email)}</a>.</p>`;
 
 const notice = (code: string | null) => {
   const message = code ? PAY_MESSAGES[code] : null;

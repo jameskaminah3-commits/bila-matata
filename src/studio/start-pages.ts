@@ -112,7 +112,7 @@ export function renderStart(page: SitePage, options: { request: ProjectRequest; 
         </ol>
         <div class="start-alt">
           <p>Prefer to talk now?</p>
-          <a class="btn btn-ghost" href="${esc(whatsappLink(`Hello Bila Matata, I'd like to start: ${requestTopic(request.topic)?.label ?? "a project"}.`))}" rel="noopener">${siteParts.ICONS.whatsapp}WhatsApp ${esc(STUDIO.phoneDisplay)}</a>
+          <a class="btn btn-ghost" href="${esc(whatsappLink(`Hello Bila Matata, I'd like to start: ${requestTopic(request.topic)?.label ?? "a project"}.`))}" rel="noopener">${siteParts.ICONS.whatsapp}WhatsApp ${esc(STUDIO.whatsappDisplay)}</a>
         </div>
       </aside>
     </div>`,

@@ -19,6 +19,7 @@
 // part and rejects a follow-up that omits it, so the model's raw content is
 // pushed back verbatim rather than rebuilt from the functionCalls accessor.
 
+import { STUDIO } from "../studio/brand.ts";
 import { getBookingSettings, paymentOptionsOf } from "../booking/settings.ts";
 import { GoogleGenAI, type Content } from "@google/genai";
 import { getSecret } from "../businesses/secrets.ts";
@@ -483,7 +484,9 @@ async function runLockedTurn(input: TurnInput, connector: BusinessConnector, rec
       // And the M-Pesa details it takes payments with (Bookings → Payments), which orders paid on delivery give too.
       const takes = paymentOptionsOf(await getBookingSettings(business.id)).mpesaManual;
       const officialNumbers = [...rules.officialNumbers, ...(takes ? [takes.number, ...(takes.account ? [takes.account] : [])] : [])];
-      finalText = sanitizeModelText(finalText, { customerTexts, ...rules, officialNumbers, allowedUrls: systemLinks });
+      // The studio's own Zaina gives its WhatsApp and its line for calls (src/studio/brand.ts).
+      const officialPhones = business.id === STUDIO.businessId ? [...rules.officialPhones, STUDIO.whatsapp, STUDIO.phone] : rules.officialPhones;
+      finalText = sanitizeModelText(finalText, { customerTexts, ...rules, officialPhones, officialNumbers, allowedUrls: systemLinks });
     }
     finalText = composeCustomerReply(finalText, turnPayments, language);
     const linkContext = /listing|property|photos?|view|see|pay|booking/i.test(message) ? customerLinks : turnCustomerLinks;

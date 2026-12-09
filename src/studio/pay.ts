@@ -62,7 +62,7 @@ export function receiptEmail(invoice: StudioInvoice): { subject: string; text: s
       ...(link ? ["", `Your invoice: ${link}`] : []),
       "",
       `${STUDIO.name}, ${STUDIO.city}`,
-      `WhatsApp or call ${STUDIO.phoneDisplay} · ${STUDIO.email}`,
+      `WhatsApp ${STUDIO.whatsappDisplay} · Call ${STUDIO.phoneDisplay} · ${STUDIO.email}`,
     ].join("\n"),
   };
 }
@@ -86,7 +86,7 @@ export function invoiceEmail(invoice: StudioInvoice): { subject: string; text: s
       "",
       `Pay securely by M-Pesa or card: ${link}`,
       "",
-      `Questions? WhatsApp or call ${STUDIO.phoneDisplay}, or reply to ${STUDIO.email}.`,
+      `Questions? WhatsApp ${STUDIO.whatsappDisplay}, call ${STUDIO.phoneDisplay}, or reply to ${STUDIO.email}.`,
       "",
       `${STUDIO.name}, ${STUDIO.city}`,
     ].join("\n"),

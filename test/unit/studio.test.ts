@@ -119,7 +119,7 @@ test("money and links read the way the studio writes them", () => {
   assert.equal(formatMoney(670_000, "KES"), "KES 6,700");
   assert.equal(formatMoney(1_100_000, "KES"), "KES 11,000");
   assert.equal(formatMoney(1_250, "USD"), "USD 12.50");
-  assert.equal(whatsappLink("Hello there"), "https://wa.me/254707255598?text=Hello%20there");
+  assert.equal(whatsappLink("Hello there"), "https://wa.me/254752860756?text=Hello%20there");
 });
 
 test("the home page carries the agreed offer: headline, navigation, both plans, the comparison and four services", () => {
@@ -132,7 +132,7 @@ test("the home page carries the agreed offer: headline, navigation, both plans, 
   assert.match(nav, /href="\/app\/"/);
   assert.match(nav, /href="\/pay"/);
   assert.match(words, /Try Zaina AI Live/);
-  assert.match(html, /href="https:\/\/wa\.me\/254707255598\?text=[^"]+"[^>]*>[\s\S]*?Start a Project on WhatsApp/);
+  assert.match(html, /href="https:\/\/wa\.me\/254752860756\?text=[^"]+"[^>]*>[\s\S]*?Start a Project on WhatsApp/);
 
   assert.match(words, /Starter Sales Concierge KES 6,700 \/ month \+ KES 10,000 one-off set-up/);
   assert.match(words, /Full Booking & Quote Engine KES 11,000 \/ month \+ KES 20,000 one-off set-up/);
@@ -147,7 +147,7 @@ test("the home page carries the agreed offer: headline, navigation, both plans, 
   assert.deepEqual(services.map((card) => /href="(\/start\?service=[a-z]+)">Book a free consultation/.exec(card)?.[1]), ["/start?service=software", "/start?service=automation", "/start?service=data", "/start?service=research"]);
   assert.match(html, /href="\/start\?service=zaina_starter">Get Starter for my business/);
   assert.match(html, /href="\/start\?service=zaina_full">Get Full for my business/);
-  assert.match(words, /Bila Matata is a product operated by Apwanico Technologies · Serving businesses across Kenya and globally · WhatsApp\/Call: \+254 707 255 598 · Email: hello@bilamatata\.com/);
+  assert.match(words, /Bila Matata is a product operated by Apwanico Technologies · Serving businesses across Kenya and globally · WhatsApp: \+254 752 860756 · Call: \+254 707 255 598 · Email: hello@bilamatata\.com/);
   assert.match(html, /<a href="\/terms">/);
 
   // The studio's own Zaina, embedded the way a client embeds theirs, and nothing inline that a strict policy would block.
@@ -363,4 +363,24 @@ test("the home page shows the studio's live work, and only the businesses the st
   const featured = renderHome({ ...PAGE, featured: [{ id: "amani", name: "Amani Hair <Studio>", tagline: "Hair in Nyali", logoUrl: null, url: "https://amani.bilamatata.com/" }] });
   assert.match(featured, /<p class="powered-label">Businesses powered by Zaina<\/p>/);
   assert.match(featured, /<a href="https:\/\/amani\.bilamatata\.com\/" target="_blank" rel="noopener"><span class="powered-mark" aria-hidden="true">AH<\/span><span><strong>Amani Hair &lt;Studio&gt;<\/strong><small>Hair in Nyali<\/small>/);
+});
+
+test("every WhatsApp button on the studio's pages opens its Zaina's number; the old line stays for calls", () => {
+  const pages = [renderHome(PAGE), renderTerms(PAGE), renderPayHome(PAGE, { message: null, reference: "", testMode: false, available: true })];
+  for (const html of pages) {
+    const links = [...html.matchAll(/href="(https:\/\/wa\.me\/[^"?]+)/g)].map((match) => match[1]);
+    assert.ok(links.every((link) => link === "https://wa.me/254752860756"), links.join(" "));
+    assert.doesNotMatch(html, /wa\.me\/254707255598/);
+  }
+  const home = pages[0];
+  assert.ok((home.match(/href="https:\/\/wa\.me\/254752860756/g) ?? []).length >= 6, "the home page's WhatsApp buttons, and a roleplay for each kind of business");
+  assert.match(home, /href="tel:\+254707255598"/);
+  assert.equal(whatsappLink("Hi"), "https://wa.me/254752860756?text=Hi");
+  assert.equal(STUDIO.whatsappDisplay, "+254 752 860756");
+  assert.equal(STUDIO.phoneDisplay, "+254 707 255 598");
+  // What the studio's Zaina knows says the same.
+  const knowledge = readdirSync(path.join(REPO, "knowledge/bilamatata")).map((file) => readFileSync(path.join(REPO, "knowledge/bilamatata", file), "utf8")).join("\n");
+  assert.doesNotMatch(knowledge, /WhatsApp (?:at |or call:? )\+254 707 255 598/);
+  assert.match(knowledge, /WhatsApp: \+254 752 860756/);
+  assert.match(knowledge, /Call: \+254 707 255 598/);
 });

@@ -17,7 +17,7 @@ import { hospitalityConnector } from "../../src/connectors/hospitality/index.ts"
 import { connectorFor } from "../../src/connectors/registry.ts";
 import { booksOnTier, chatsOnTier, menuPlanFits, workingType } from "../../src/db/schema.ts";
 import { stepsFor } from "../../src/onboarding/tracker.ts";
-import { DEMO_JS, DEMO_SCENES, renderDemo } from "../../src/studio/demo.ts";
+import { DEMO_INDUSTRIES, DEMO_JS, DEMO_SCENES, renderDemo } from "../../src/studio/demo.ts";
 import { readRequest } from "../../src/studio/requests.ts";
 import { REQUEST_TOPICS, STUDIO_SERVICES } from "../../src/studio/services.ts";
 import { renderStart, renderStartThanks } from "../../src/studio/start-pages.ts";
@@ -138,37 +138,63 @@ test("support takes a subject and a message, and nothing oversized", () => {
   assert.equal(validateMessage({}), null);
 });
 
-test("the demonstration shows both sides of six conversations, is all in the page, and says it's a demonstration", () => {
+test("the demonstration shows four kinds of business, each from the guest's side and the owner's, all in the page, and says it's a demonstration", () => {
   const html = renderDemo();
   const words = text(html);
-  assert.deepEqual(DEMO_SCENES.map((scene) => [scene.id, scene.plan]), [["hotel", "Full"], ["soldout", "Full"], ["salon", "Full"], ["restaurant", "Full"], ["shop", "Starter"], ["takeover", "Every"]]);
+  assert.deepEqual(DEMO_INDUSTRIES.map((industry) => industry.tab), ["Restaurant & Club", "Hotel & Stays", "Salon & Clinic", "Shop & Wholesale"]);
+  assert.deepEqual(DEMO_SCENES.map((scene) => [scene.id, scene.side, scene.plan]), [
+    ["restaurant", "guest", "Full"], ["restaurant-owner", "owner", "Starter and Full"],
+    ["hotel", "guest", "Full"], ["hotel-owner", "owner", "Starter and Full"],
+    ["salon", "guest", "Full"], ["salon-owner", "owner", "Starter and Full"],
+    ["shop", "guest", "Full"], ["shop-owner", "owner", "Starter and Full"],
+  ]);
   for (const scene of DEMO_SCENES) {
     const block = new RegExp(`<div class="demo-scene" id="demo-${scene.id}"[\\s\\S]*?(?=<div class="demo-scene"|<p class="fine demo-fine">)`).exec(html)![0];
     // Every step is in the HTML, in order, so the page is complete without script; both sides are there.
     const marks = [...block.matchAll(/data-at="(\d+)"/g)].map((match) => Number(match[1]));
     assert.deepEqual([...new Set(marks)].sort((a, b) => a - b), Array.from({ length: scene.steps }, (_, index) => index), scene.id);
-    assert.match(block, /What your customer sees/);
-    assert.match(block, /What you see/);
+    assert.match(block, scene.side === "guest" ? /What your customer sees/ : /What you see on WhatsApp/, scene.id);
     assert.match(block, /What Zaina is doing/);
     assert.ok(block.includes('class="bubble them"') && block.includes('class="bubble zaina"'), scene.id);
     assert.ok(block.includes('class="demo-alert"') && block.includes('class="demo-record"'), scene.id);
+    assert.match(block, new RegExp(`data-industry="${scene.industry}" data-side="${scene.side}"`));
     // Only the conversation's last status shows without script.
     assert.equal((block.match(/<span class="demo-chip (ok|warn|info)" data-at="\d+" data-wait="\d+">/g) ?? []).length, 1, scene.id);
+    // Each kind of business offers the same roleplay on the studio's real WhatsApp, typed and ready.
+    const industry = DEMO_INDUSTRIES.find((entry) => entry.id === scene.industry)!;
+    const link = /<a class="btn btn-primary" href="([^"]+)" target="_blank" rel="noopener">Try this roleplay on your real WhatsApp<\/a>/.exec(block)!;
+    assert.ok(link, scene.id);
+    const url = new URL(link[1].replace(/&#39;/g, "'").replace(/&amp;/g, "&"));
+    assert.equal(`${url.origin}${url.pathname}`, "https://wa.me/254752860756");
+    assert.equal(url.searchParams.get("text"), industry.roleplay);
+    assert.match(industry.roleplay, /^Hi Zaina, I'd like to try the roleplay for my .+ My business is called $/);
+    if (scene.side === "guest") {
+      // The guest browses (a card of dishes, rooms, services or stock), books or orders, and asks a question at any hour.
+      assert.match(block, /<span class="demo-card"><span><b>/, scene.id);
+      assert.match(block, /<span class="demo-kind">(Order|Booking)<\/span>/, scene.id);
+    } else {
+      // The owner sends a change on WhatsApp, it waits for YES, and the team alert arrives on WhatsApp for free.
+      assert.match(block, /Reply YES to apply, or NO to cancel\./, scene.id);
+      assert.match(block, /class="bubble them"[^>]*>YES<\/p>/, scene.id);
+      assert.match(block, /class="bubble wa-alert"[^>]*><small class="demo-who"><svg[\s\S]*?<\/svg>Team alert on WhatsApp · free<\/small>/, scene.id);
+      assert.match(block, /free: both messaged the business number in the last 24 hours/, scene.id);
+      assert.match(block, /<span class="demo-kind">Change from WhatsApp<\/span>/, scene.id);
+    }
   }
-  // The Starter conversation ends in a lead, never a booking; a person takes over in the last.
-  const shop = /id="demo-shop"[\s\S]*?id="demo-takeover"/.exec(html)![0];
-  assert.match(shop, /<span class="demo-kind">Lead<\/span>/);
-  assert.doesNotMatch(shop, /<span class="demo-kind">Booking<\/span>/);
-  assert.match(html, /class="bubble staff"[^>]*><small class="demo-who">Mary · Baraka Dental<\/small>/);
+  // The guest and owner switch, and the industry tabs, name each scene; the calculator's industry buttons still find their tab.
+  assert.match(html, /data-demo-mode="guest" aria-pressed="true">Guest experience</);
+  assert.match(html, /data-demo-mode="owner" aria-pressed="false">Owner control &amp; alerts</);
+  for (const id of ["hotel", "salon", "restaurant", "shop"]) assert.match(html, new RegExp(`data-demo-tab="${id}"`));
   // Zaina in the demonstration does what the real one does: she says when she doesn't know.
   assert.match(words, /so I'll let them confirm rather than guess\./);
   assert.match(words, /A demonstration with example businesses: the names, prices and times are examples\./);
   // Hotels and stays are a target industry now; tours, safaris, car hire and travel agencies still are not.
-  assert.doesNotMatch(words, /paystack|testimonial|guarantee|\b(tours?|safaris?|car hire|holidays?|travel\w*)\b/i);
-  // The hotel scenes do the sums the tools would: nights x rate, and the deposit is a stated share of it.
+  assert.doesNotMatch(words, /paystack|testimonial|guarantee|meta\b|\b(tours?|safaris?|car hire|holidays?|travel\w*)\b/i);
+  // The sums are the ones the tools would do.
   assert.match(words, /3 nights it is KSh 42,000 in total/);
   assert.match(words, /Pay KSh 12,600/);
-  assert.match(words, /Pay KSh 8,100/);
+  assert.match(words, /KSh 3,900 in total/);
+  assert.match(words, /the total is KSh 22,800/);
   // Each scene names the role Zaina holds there, and shows her face in the chat.
   assert.match(html, /Zaina · Guest experience host/);
   assert.ok((html.match(/class="chat-face"/g) ?? []).length >= DEMO_SCENES.length, "her face heads every conversation");

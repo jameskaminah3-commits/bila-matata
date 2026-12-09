@@ -122,7 +122,7 @@ function footer(): string {
       </div>
     </nav>
   </div>
-  <div class="wrap"><div class="footer-base"><p>Bila Matata is a product operated by Apwanico Technologies · Serving businesses across Kenya and globally · WhatsApp/Call: <a href="${wa}" rel="noopener" class="nowrap">${esc(STUDIO.phoneDisplay)}</a> · Email: <a href="mailto:${esc(STUDIO.email)}">${esc(STUDIO.email)}</a></p><p>© ${new Date().getFullYear()} ${esc(STUDIO.name)}. Built in Kenya.</p></div></div>
+  <div class="wrap"><div class="footer-base"><p>Bila Matata is a product operated by Apwanico Technologies · Serving businesses across Kenya and globally · WhatsApp: <a href="${wa}" rel="noopener" class="nowrap">${esc(STUDIO.whatsappDisplay)}</a> · Call: <a href="tel:${esc(STUDIO.phone)}" class="nowrap">${esc(STUDIO.phoneDisplay)}</a> · Email: <a href="mailto:${esc(STUDIO.email)}">${esc(STUDIO.email)}</a></p><p>© ${new Date().getFullYear()} ${esc(STUDIO.name)}. Built in Kenya.</p></div></div>
 </footer>`;
 }
 
@@ -393,13 +393,14 @@ ${renderFaq()}
     <div class="contact">
       <div>
         <h2 id="contact-title">Tell us what's slowing your business down</h2>
-        <p>We reply on WhatsApp during working hours, Monday to Saturday. Zaina answers on this page at any hour and passes your details to the team.</p>
+        <p>Zaina answers on WhatsApp and on this page at any hour, and passes your details to the team. The team replies during working hours, Monday to Saturday.</p>
         <div class="cta-row">
           <a class="btn btn-primary" href="${projectLink}" rel="noopener">${ICONS.whatsapp}Start a Project on WhatsApp</a>
         </div>
       </div>
       <ul class="ways">
-        <li><span>WhatsApp or call</span><a href="tel:${esc(STUDIO.phone)}">${esc(STUDIO.phoneDisplay)}</a></li>
+        <li><span>WhatsApp, any hour</span><a href="${projectLink}" rel="noopener">${esc(STUDIO.whatsappDisplay)}</a></li>
+        <li><span>Call</span><a href="tel:${esc(STUDIO.phone)}">${esc(STUDIO.phoneDisplay)}</a></li>
         <li><span>Email</span><a href="mailto:${esc(STUDIO.email)}">${esc(STUDIO.email)}</a></li>
         <li><span>Where we work</span>All of Kenya, in person or online, and clients abroad</li>
       </ul>
@@ -573,7 +574,7 @@ ${header("terms")}
     </ul>
 
     <h2 id="contact-us">6. Contact</h2>
-    <p>${esc(STUDIO.name)}, ${esc(STUDIO.city)}. WhatsApp or call <a href="tel:${esc(STUDIO.phone)}">${esc(STUDIO.phoneDisplay)}</a>, or email ${mail}.</p>
+    <p>${esc(STUDIO.name)}, ${esc(STUDIO.city)}. WhatsApp <a href="${esc(whatsappLink("Hello Bila Matata,"))}" rel="noopener">${esc(STUDIO.whatsappDisplay)}</a>, call <a href="tel:${esc(STUDIO.phone)}">${esc(STUDIO.phoneDisplay)}</a>, or email ${mail}.</p>
   </div>
 </main>
 ${footer()}

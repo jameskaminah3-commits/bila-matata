@@ -119,7 +119,9 @@ export function registerSupportRoutes(app: Express, config: PlatformConfig): voi
       unread: await unreadForBusiness(business.id),
       // Other ways to reach the studio, for something urgent.
       contact: {
-        whatsapp: STUDIO.phoneDisplay,
+        whatsapp: STUDIO.whatsappDisplay,
+        phone: STUDIO.phoneDisplay,
+        phone_link: `tel:${STUDIO.phone}`,
         whatsapp_link: whatsappLink(`Hello Bila Matata, I need help with Zaina for ${business.name}.`),
         email: STUDIO.email,
         hours: "Monday to Saturday, 8 am to 6 pm (East Africa Time)",

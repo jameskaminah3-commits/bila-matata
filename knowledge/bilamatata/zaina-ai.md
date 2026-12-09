@@ -139,8 +139,12 @@ Zaina never collects or holds money for a business. When a deposit is due, she s
 
 Zaina makes sure every enquiry is answered and followed up. How many leads and sales a business gets also depends on its offer and its market, so we do not promise a particular number.
 
+## Try Zaina live: a roleplay for your own business
+
+Anyone can try Zaina before paying, on the website chat or on WhatsApp at +254 752 860756, where Bila Matata's own Zaina answers at any hour. Tell her your business's name and what kind of business it is (a restaurant or club, a hotel or stay, a salon or clinic, a shop or wholesaler, or anything else). She then plays your receptionist for two or three messages while you write as one of your customers, shows the owner's side (you send a change such as "Change the price of chicken to 450", and nothing changes until you reply YES), and shows the WhatsApp alert your team would get when an order comes in. Nothing in the roleplay is saved. The home page has a button for each kind of business that opens WhatsApp with the roleplay message already typed.
+
 ## Getting started
 
-Message us on WhatsApp at +254 707 255 598 and tell us about your business, book a free consultation at https://bilamatata.com/start, or leave your name and number in this chat and the team will contact you. Businesses anywhere in Kenya, and abroad, are set up remotely.
+Message us on WhatsApp at +254 752 860756 and tell us about your business, call us on +254 707 255 598, book a free consultation at https://bilamatata.com/start, or leave your name and number in this chat and the team will contact you. Businesses anywhere in Kenya, and abroad, are set up remotely.
 
 **Zaina inside your own system.** A business that already runs its own online shop or booking system can have Zaina connected to it, so prices, stock and free dates come straight from that system, customers can ask where their order is (answered only for the customer it belongs to), customers are sent to the business's own checkout to pay, and new leads and bookings arrive in the business's system as they happen. It is added to either plan and quoted for each system after a free look at what the business uses today; ask the studio through the Get started form or on WhatsApp.

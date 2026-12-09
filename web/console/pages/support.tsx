@@ -38,7 +38,7 @@ type BusinessSupport = {
   threads: Thread[];
   topics: Array<{ id: string; label: string }>;
   unread: number;
-  contact: { whatsapp: string; whatsapp_link: string; email: string; hours: string };
+  contact: { whatsapp: string; whatsapp_link: string; phone?: string; phone_link?: string; email: string; hours: string };
 };
 
 /** How a thread stands, in each side's words. */
@@ -182,7 +182,7 @@ export function SupportPage(props: { businessId: string; role: Role; threadId: s
           : data ? <Empty title="No conversations yet">Ask anything: setting up, a wrong answer from Zaina, your plan. We reply here and by email.</Empty> : null}
         {data ? (
           <p className="muted small">
-            Urgent? WhatsApp or call <a href={data.contact.whatsapp_link} target="_blank" rel="noreferrer">{data.contact.whatsapp}</a>, or email <a href={`mailto:${data.contact.email}`}>{data.contact.email}</a>. {data.contact.hours}.
+            Urgent? WhatsApp <a href={data.contact.whatsapp_link} target="_blank" rel="noreferrer">{data.contact.whatsapp}</a>{data.contact.phone ? <>, call <a href={data.contact.phone_link}>{data.contact.phone}</a></> : null}, or email <a href={`mailto:${data.contact.email}`}>{data.contact.email}</a>. {data.contact.hours}.
           </p>
         ) : null}
       </section>
