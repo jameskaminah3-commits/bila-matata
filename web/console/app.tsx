@@ -720,7 +720,7 @@ function WhatsappAlerts(props: { businessId: string }) {
               <Toggle
                 checked={alerts.paid}
                 disabled={action.busy}
-                label="Also send them when paused (Meta charges for each; needs the team_alert template)"
+                label="Also send them when paused (WhatsApp charges for each; needs the team_alert template)"
                 onChange={(value) => void action.run(async () => { await api("PATCH", businessPath(props.businessId, "/my-whatsapp"), { paid: value }); await mine.reload(); })}
               />
             ) : null}

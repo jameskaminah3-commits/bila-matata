@@ -372,7 +372,7 @@ export function whatsappAlertText(businessName: string, alert: Pick<Alert, "titl
 }
 
 function whyNotSent(failure: GraphFailure): string {
-  if (failure.code === 132001) return `Meta hasn't approved the template "${TEAM_ALERT_TEMPLATE.name}" (English) for this WhatsApp number yet.`;
+  if (failure.code === 132001) return `WhatsApp hasn't approved the template "${TEAM_ALERT_TEMPLATE.name}" (English) for this number yet.`;
   if (failure.code === 132000) return `The template "${TEAM_ALERT_TEMPLATE.name}" needs exactly 3 blanks ({{1}}, {{2}}, {{3}}).`;
   if (failure.authProblem) return "The business's WhatsApp connection needs reconnecting (Settings → WhatsApp).";
   return `WhatsApp didn't send it: ${failure.title || "no answer"}${failure.code ? ` (${failure.code})` : ""}.`.slice(0, 300);

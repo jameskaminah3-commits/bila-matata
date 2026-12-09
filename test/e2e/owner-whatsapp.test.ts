@@ -239,14 +239,14 @@ test("alerts on WhatsApp: free while the person wrote in the last 24 hours, a fr
   assert.equal((await mine(agent)).alerts.on, false);
   assert.equal((await api("PATCH", "/v1/staff/businesses/kibanda/my-whatsapp", { alerts: "yes" }, agent)).status, 400);
 
-  // Paid, but Meta hasn't approved the template: told why, in plain words.
+  // Paid, but WhatsApp hasn't approved the template: told why, in plain words.
   await api("DELETE", "/v1/staff/businesses/kibanda/my-whatsapp", undefined, owner);
   await link("254700000132", owner);
   await api("PATCH", "/v1/staff/businesses/kibanda/my-whatsapp", { paid: true }, owner);
   await age("254700000132", "25 hours");
   const refused = await api("POST", "/v1/staff/businesses/kibanda/my-whatsapp/test-alert", {}, owner);
   assert.equal(refused.status, 409);
-  assert.match(refused.body.message, /Meta hasn't approved the template "team_alert"/);
+  assert.match(refused.body.message, /WhatsApp hasn't approved the template "team_alert"/);
   await api("DELETE", "/v1/staff/businesses/kibanda/my-whatsapp", undefined, owner);
   await link(OWNER, owner);
 });
