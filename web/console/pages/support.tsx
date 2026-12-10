@@ -12,7 +12,7 @@
 // Both use the same conversation view.
 
 import { useEffect, useRef, useState } from "react";
-import { api, businessPath } from "../api.ts";
+import { api, ApiError, businessPath } from "../api.ts";
 import { go } from "../app.tsx";
 import { timeAgo } from "../format.ts";
 import { atLeast, type Role } from "../types.ts";
@@ -150,6 +150,148 @@ const GUIDES: Array<{ icon: string; title: string; text: string; page: string; i
   { icon: "card", title: "Your plan and invoices", text: "See what your plan includes, pay an invoice by M-Pesa or card, or change plan.", page: "settings", id: "billing", action: "Open plan & billing" },
 ];
 
+/** A button under Zaina's reply (src/studio/client-help.ts): each calls a request this person could make themselves. */
+type HelpAction =
+  | { kind: "owner_change"; id: string; summary: string }
+  | { kind: "email_alerts"; on: boolean }
+  | { kind: "whatsapp_alerts"; on: boolean }
+  | { kind: "whatsapp_test" }
+  | { kind: "put_pictures_back" }
+  | { kind: "contact_team"; subject: string; topic: string; message: string }
+  | { kind: "open_page"; page: string; label: string; path: string };
+type HelpLine = { from: "you" | "zaina" | "note"; text: string; actions?: HelpAction[] };
+const HELP_STARTERS = ["What's left to set up?", "Which items have no photo?", "How do I add my floor supervisor?", "Turn on my WhatsApp alerts"];
+
+function actionLabel(action: HelpAction): string {
+  switch (action.kind) {
+    case "owner_change": return "Apply";
+    case "email_alerts": return action.on ? "Turn on my email alerts" : "Turn off my email alerts";
+    case "whatsapp_alerts": return action.on ? "Turn on my WhatsApp alerts" : "Turn off my WhatsApp alerts";
+    case "whatsapp_test": return "Send me a test WhatsApp alert";
+    case "put_pictures_back": return "Put the pictures back";
+    case "contact_team": return "Send to the Bila Matata team";
+    case "open_page": return `Open ${action.label}`;
+  }
+}
+
+/**
+ * Zaina, for this business: she knows its own account (plan, set-up, alerts,
+ * photos, what's waiting) and how the dashboard works. She can prepare a
+ * change or offer a button; nothing happens until it's tapped, and each tap
+ * is an ordinary request with this person's own rights.
+ */
+function AskZaina(props: { businessId: string; role: Role; onChanged: () => void }) {
+  const key = `zaina-help:${props.businessId}`;
+  const [session, setSession] = useState<string | null>(() => { try { return sessionStorage.getItem(key); } catch { return null; } });
+  const [lines, setLines] = useState<HelpLine[]>([]);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [used, setUsed] = useState<Record<string, boolean>>({});
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (box.current) box.current.scrollTop = box.current.scrollHeight; }, [lines, busy]);
+  const say = (line: HelpLine) => setLines((all) => [...all, line]);
+  const problem = (error: unknown) => (error instanceof ApiError ? error.message : "Something went wrong.");
+
+  async function send(message: string) {
+    const words = message.trim();
+    if (!words || busy) return;
+    setText("");
+    say({ from: "you", text: words });
+    setBusy(true);
+    try {
+      const answer = await api<{ session_id: string; reply: string; actions: HelpAction[] }>("POST", businessPath(props.businessId, "/help-chat"), { message: words, ...(session ? { session_id: session } : {}) });
+      setSession(answer.session_id);
+      try { sessionStorage.setItem(key, answer.session_id); } catch { /* a private window: the chat starts again next time */ }
+      say({ from: "zaina", text: answer.reply, actions: answer.actions });
+    } catch (error) {
+      say({ from: "note", text: problem(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function run(action: HelpAction, id: string, cancel = false) {
+    if (used[id] || busy) return;
+    setBusy(true);
+    try {
+      let done = "Done.";
+      if (action.kind === "owner_change") {
+        done = (await api<{ message: string }>("POST", businessPath(props.businessId, `/owner-changes/${encodeURIComponent(action.id)}/${cancel ? "cancel" : "apply"}`))).message;
+      } else if (action.kind === "email_alerts") {
+        await api("PATCH", businessPath(props.businessId, "/members/me"), { alert_email: action.on });
+        done = action.on ? "Your email alerts are on." : "Your email alerts are off.";
+      } else if (action.kind === "whatsapp_alerts") {
+        await api("PATCH", businessPath(props.businessId, "/my-whatsapp"), { alerts: action.on });
+        done = action.on ? "Your WhatsApp alerts are on." : "Your WhatsApp alerts are off.";
+      } else if (action.kind === "whatsapp_test") {
+        await api("POST", businessPath(props.businessId, "/my-whatsapp/test-alert"));
+        done = "Test alert sent: check your WhatsApp.";
+      } else if (action.kind === "put_pictures_back") {
+        const back = await api<{ restored: number }>("POST", businessPath(props.businessId, "/picture-library/restore"));
+        done = back.restored === 1 ? "1 picture is back." : `${back.restored} pictures are back.`;
+      } else if (action.kind === "contact_team") {
+        await api("POST", businessPath(props.businessId, "/support"), { subject: action.subject, topic: action.topic, message: action.message });
+        props.onChanged();
+        done = "Sent to the Bila Matata team: they'll reply below, under Talk to us.";
+      } else {
+        const [page, sub] = action.path.split("/");
+        go({ businessId: props.businessId, page: page as never, id: sub ?? null });
+        return;
+      }
+      setUsed((all) => ({ ...all, [id]: true }));
+      say({ from: "note", text: done });
+    } catch (error) {
+      say({ from: "note", text: problem(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="card stack-tight ask-zaina">
+      <div>
+        <h2>Ask Zaina</h2>
+        <p className="muted small">She knows your account (what's set up, what's waiting, your photos and alerts) and how everything works. Nothing changes until you tap a button.</p>
+      </div>
+      {lines.length ? (
+        <div className="try-lines" ref={box} aria-live="polite">
+          {lines.map((line, index) => (
+            <div key={index} className={`help-line ${line.from}`}>
+              <p className={`bubble ${line.from}`}>{line.text}</p>
+              {line.actions?.length ? (
+                <div className="help-actions">
+                  {line.actions.map((action, n) => {
+                    const id = `${index}-${n}`;
+                    return (
+                      <div key={id} className="help-action">
+                        {action.kind === "owner_change" ? <p className="help-summary">{action.summary}</p> : null}
+                        {action.kind === "contact_team" ? <p className="help-summary"><strong>{action.subject}</strong>{"\n"}{action.message}</p> : null}
+                        <div className="actions start">
+                          <Button small kind={action.kind === "open_page" ? "ghost" : "primary"} disabled={used[id] || busy} onClick={() => void run(action, id)}>{used[id] ? "Done" : actionLabel(action)}</Button>
+                          {action.kind === "owner_change" && !used[id] ? <Button small kind="ghost" disabled={busy} onClick={() => void run(action, id, true)}>Cancel</Button> : null}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : null}
+            </div>
+          ))}
+          {busy ? <p className="bubble note">Zaina is typing…</p> : null}
+        </div>
+      ) : (
+        <div className="actions start help-starters">
+          {HELP_STARTERS.map((starter) => <Button key={starter} small kind="ghost" onClick={() => void send(starter)}>{starter}</Button>)}
+        </div>
+      )}
+      <form className="try-input" onSubmit={(event) => { event.preventDefault(); void send(text); }}>
+        <input aria-label="Ask Zaina" maxLength={1000} placeholder="Ask about your account, or how to do something" value={text} onChange={(event) => setText(event.target.value)} />
+        <Button kind="primary" type="submit" busy={busy}>Send</Button>
+      </form>
+    </section>
+  );
+}
+
 export function SupportPage(props: { businessId: string; role: Role; threadId: string | null; onChanged: () => void }) {
   const base = businessPath(props.businessId, "/support");
   const loaded = useLoad(() => api<BusinessSupport>("GET", base), [props.businessId]);
@@ -172,6 +314,8 @@ export function SupportPage(props: { businessId: string; role: Role; threadId: s
         <p className="muted">How to do the everyday things, and a direct line to the Bila Matata team.</p>
       </div>
       <ErrorLine error={loaded.error} />
+
+      <AskZaina businessId={props.businessId} role={props.role} onChanged={changed} />
 
       <section className="stack">
         <div className="room-head">

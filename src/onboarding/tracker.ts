@@ -41,7 +41,7 @@ type Facts = {
 
 export type Step = { id: string; label: string; done: boolean; auto: boolean; fix: string | null };
 
-async function factsFor(business: Business): Promise<Facts> {
+export async function factsFor(business: Business): Promise<Facts> {
   return inBusiness(async (_db, client) => (await client.query<Facts>(
     `select s.display_name, s.contact_phone, coalesce(length(s.about), 0) as about_length, s.website_url, s.brand_tagline,
        exists (select 1 from brand_assets where business_id = $1 and kind = 'logo') as has_logo,

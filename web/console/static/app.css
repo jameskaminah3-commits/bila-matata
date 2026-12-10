@@ -395,6 +395,14 @@ table.lines tr.total th, table.lines tr.total td { font-weight: 700; border-top:
 .bubble.zaina { justify-self: start; background: var(--surface-2, var(--line)); }
 .bubble.note { justify-self: center; font-size: 13px; color: var(--muted); }
 .try-input { display: flex; gap: 8px; }
+.ask-zaina .try-lines { max-height: 460px; }
+.help-line { display: grid; gap: 6px; }
+.help-line.you { justify-items: end; }
+.help-line.note { justify-items: center; }
+.help-actions { display: grid; gap: 8px; max-width: 85%; }
+.help-action { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.help-summary { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+.help-starters { flex-wrap: wrap; }
 .try-input input { flex: 1; min-width: 0; }
 .signin-card.wide { max-width: 480px; }
 @media (max-width: 560px) { .step { grid-template-columns: 28px minmax(0, 1fr); } .step > .button { grid-column: 2; justify-self: start; } }

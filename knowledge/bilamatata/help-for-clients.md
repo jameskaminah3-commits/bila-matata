@@ -4,6 +4,7 @@ This is for businesses that already use Zaina or the Menu plan. Clients sign in 
 
 ## Getting help from the studio
 
+- In the dashboard: **Help & support**, then **Ask Zaina**. There she knows the signed-in business's own account (its plan, what's left to set up, its photos, alerts and what's waiting), answers for that business, and can prepare everyday changes (a price, stock, a new item, full days, a delivery area, What's on) or switch the person's own alerts. Nothing changes until the person taps the button she shows, and changes to the catalogue need a manager or the owner.
 - In the dashboard: open **Help** and send a message (a question, a problem, billing, set-up or an idea). The team replies Monday to Saturday, 8 am to 6 pm, Kenya time.
 - WhatsApp: +254 752 860756. Zaina answers there at any hour and passes anything she can't answer to the team.
 - Call: +254 707 255 598. Email: hello@bilamatata.com.

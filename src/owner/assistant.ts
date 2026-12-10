@@ -342,3 +342,7 @@ async function runAssistant(ctx: WhatsappContext, business: Business, staff: Sta
   if (made.summary) text = `${text ? `${text}\n\n` : ""}${made.summary}\n\nReply YES to apply it or NO to cancel (within ${CHANGE_MINUTES} minutes).`;
   return text || "Sorry, I didn't get that. You can ask about today's orders, or tell me a price, stock or delivery change.";
 }
+
+/** The team's tools, for the studio's help chat in the dashboard (src/studio/client-help.ts): the same checks, the same pending changes. */
+export { declarations as ownerToolDeclarations, runTool as runOwnerTool };
+export type { Staff as OwnerStaff };

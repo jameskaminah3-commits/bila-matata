@@ -92,6 +92,7 @@ import { registerOutreachExtras } from "./outreach/tool.ts";
 import { registerSpotExtras } from "./frontdoor/spot.ts";
 import { registerStayExtras } from "./frontdoor/stay.ts";
 import { registerStudioExtras } from "./studio/roleplay.ts";
+import { registerClientHelpExtras, registerClientHelpRoutes } from "./studio/client-help.ts";
 import { runOutreach } from "./outreach/jobs.ts";
 import { sendMonthlyReports } from "./reports/performance.ts";
 import { syncFeeds } from "./prices/feed.ts";
@@ -255,6 +256,7 @@ export function createApp(config: PlatformConfig, engine: EngineOptions, whatsap
   registerStaffConversationRoutes(app, config);
   registerKnowledgeRoutes(app, config.sessionTokenSecret);
   registerPriceListRoutes(app, config.sessionTokenSecret, engine);
+  registerClientHelpRoutes(app, config.sessionTokenSecret, engine);
   registerPlatformRoutes(app, config);
   registerWhatsappRoutes(app, config, whatsapp);
   registerBookingRoutes(app, config);
@@ -315,6 +317,7 @@ function registerExtrasOnce(): void {
   registerSpotExtras();
   registerStayExtras();
   registerStudioExtras();
+  registerClientHelpExtras();
   registerPolicyExtras();
   registerIntegrationExtras();
 }
