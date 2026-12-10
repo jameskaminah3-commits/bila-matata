@@ -129,3 +129,28 @@ test("someone removed from the team loses what she knew about the business at on
   assert.ok(removed.status < 300, JSON.stringify(removed.body));
   assert.equal((await help("mama", "Hello", session, tokens.waiter)).status, 404);
 });
+
+test("she offers each person only what their role can see and do in the dashboard: no figures or changes below a manager", async () => {
+  assert.equal((await api("POST", "/v1/staff/businesses/rival/members", { email: "viewer@example.com", name: "Vera Viewer", password: PASSWORD, role: "viewer" }, tokens.rival)).status, 201);
+  const viewer = await login("viewer@example.com");
+  const managerTools = (await help("rival", "TEST:whoami")).body.reply as string;
+  assert.match(managerTools, /business_numbers/);
+  const viewerTools = (await help("rival", "TEST:whoami", undefined, viewer)).body.reply as string;
+  assert.doesNotMatch(viewerTools, /business_numbers|prepare_/, "no revenue, no changes");
+  assert.match(viewerTools, /find_items/);
+  // A button the role can't use is never offered.
+  assert.deepEqual((await help("rival", raw64("propose_action", { action: "whatsapp_test" }), undefined, viewer)).body.actions, []);
+  assert.deepEqual((await help("rival", raw64("propose_action", { action: "put_pictures_back" }), undefined, viewer)).body.actions, []);
+  assert.equal((await help("rival", raw64("propose_action", { action: "email_alerts_on" }), undefined, viewer)).body.actions[0].kind, "email_alerts");
+});
+
+test("a help chat is never left with a person the client can't hear: back to Zaina, with a button to send it to the team", async () => {
+  const handed = await help("mama", "TEST:escalate");
+  assert.equal(handed.status, 200, JSON.stringify(handed.body));
+  // In hours or out of them (a callback): the same, and never a request for a number or email they've already given.
+  assert.equal(handed.body.reply, "This one needs the Bila Matata team. Tap below to send it to them: they reply here, under Help & support (Monday to Saturday, 8 am to 6 pm).");
+  assert.deepEqual(handed.body.actions.at(-1), { kind: "contact_team", subject: "Help needed", topic: "question", message: "TEST:escalate" });
+  const next = await help("mama", has("SIGNED-IN CLIENT"), handed.body.session_id);
+  assert.equal(next.body.status, "ok");
+  assert.equal(next.body.reply, "yes", "Zaina still answers in the same chat");
+});

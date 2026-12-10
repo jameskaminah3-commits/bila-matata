@@ -160,7 +160,20 @@ type HelpAction =
   | { kind: "contact_team"; subject: string; topic: string; message: string }
   | { kind: "open_page"; page: string; label: string; path: string };
 type HelpLine = { from: "you" | "zaina" | "note"; text: string; actions?: HelpAction[] };
-const HELP_STARTERS = ["What's left to set up?", "Which items have no photo?", "How do I add my floor supervisor?", "Turn on my WhatsApp alerts"];
+/** What to ask first, by what this person can do. */
+function helpStarters(role: Role): string[] {
+  if (atLeast(role, "manager")) return ["What's left to set up?", "Which items have no photo?", "How did we do this week?", "How do I add my floor supervisor?"];
+  if (atLeast(role, "agent")) return ["How do I get alerts on WhatsApp?", "What's waiting for the team?", "How do I take over a chat?"];
+  return ["How do I get alerts on my phone?", "What can I see in the dashboard?"];
+}
+const remembered = (key: string): HelpLine[] => {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(key) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((line) => line && typeof line.text === "string" && ["you", "zaina", "note"].includes(line.from)).slice(-40) : [];
+  } catch {
+    return [];
+  }
+};
 
 function actionLabel(action: HelpAction): string {
   switch (action.kind) {
@@ -183,7 +196,16 @@ function actionLabel(action: HelpAction): string {
 function AskZaina(props: { businessId: string; role: Role; onChanged: () => void }) {
   const key = `zaina-help:${props.businessId}`;
   const [session, setSession] = useState<string | null>(() => { try { return sessionStorage.getItem(key); } catch { return null; } });
-  const [lines, setLines] = useState<HelpLine[]>([]);
+  // The conversation so far, without its buttons: a refreshed page never offers an old button again.
+  const [lines, setLines] = useState<HelpLine[]>(() => remembered(`${key}:lines`));
+  useEffect(() => {
+    try { sessionStorage.setItem(`${key}:lines`, JSON.stringify(lines.slice(-40).map(({ from, text }) => ({ from, text })))); } catch { /* a private window */ }
+  }, [key, lines]);
+  const restart = () => {
+    setSession(null);
+    setLines([]);
+    try { sessionStorage.removeItem(key); sessionStorage.removeItem(`${key}:lines`); } catch { /* a private window */ }
+  };
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [used, setUsed] = useState<Record<string, boolean>>({});
@@ -249,9 +271,13 @@ function AskZaina(props: { businessId: string; role: Role; onChanged: () => void
 
   return (
     <section className="card stack-tight ask-zaina">
-      <div>
-        <h2>Ask Zaina</h2>
-        <p className="muted small">She knows your account (what's set up, what's waiting, your photos and alerts) and how everything works. Nothing changes until you tap a button.</p>
+      <div className="ask-head">
+        <img className="ask-face" src="/site/zaina.svg" alt="" width="44" height="44" />
+        <div>
+          <h2>Ask Zaina</h2>
+          <p className="muted small">She knows your account (what's set up, what's waiting, your photos and alerts) and how everything works. Nothing changes until you tap a button.</p>
+        </div>
+        {lines.length ? <Button small kind="ghost" onClick={restart} disabled={busy}>New chat</Button> : null}
       </div>
       {lines.length ? (
         <div className="try-lines" ref={box} aria-live="polite">
@@ -281,11 +307,11 @@ function AskZaina(props: { businessId: string; role: Role; onChanged: () => void
         </div>
       ) : (
         <div className="actions start help-starters">
-          {HELP_STARTERS.map((starter) => <Button key={starter} small kind="ghost" onClick={() => void send(starter)}>{starter}</Button>)}
+          {helpStarters(props.role).map((starter) => <Button key={starter} small kind="ghost" onClick={() => void send(starter)}>{starter}</Button>)}
         </div>
       )}
       <form className="try-input" onSubmit={(event) => { event.preventDefault(); void send(text); }}>
-        <input aria-label="Ask Zaina" maxLength={1000} placeholder="Ask about your account, or how to do something" value={text} onChange={(event) => setText(event.target.value)} />
+        <input aria-label="Ask Zaina" maxLength={1000} placeholder="Ask about your account" value={text} onChange={(event) => setText(event.target.value)} />
         <Button kind="primary" type="submit" busy={busy}>Send</Button>
       </form>
     </section>
@@ -315,7 +341,7 @@ export function SupportPage(props: { businessId: string; role: Role; threadId: s
       </div>
       <ErrorLine error={loaded.error} />
 
-      <AskZaina businessId={props.businessId} role={props.role} onChanged={changed} />
+      <AskZaina key={props.businessId} businessId={props.businessId} role={props.role} onChanged={changed} />
 
       <section className="stack">
         <div className="room-head">

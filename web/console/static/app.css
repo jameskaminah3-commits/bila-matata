@@ -396,6 +396,10 @@ table.lines tr.total th, table.lines tr.total td { font-weight: 700; border-top:
 .bubble.note { justify-self: center; font-size: 13px; color: var(--muted); }
 .try-input { display: flex; gap: 8px; }
 .ask-zaina .try-lines { max-height: 460px; }
+.ask-head { display: flex; align-items: flex-start; gap: 12px; }
+.ask-head > div { flex: 1; min-width: 0; }
+.ask-head h2 { margin: 0 0 2px; }
+.ask-face { width: 44px; height: 44px; border-radius: 50%; flex: none; border: 2px solid var(--brand-soft); background: var(--surface-2); }
 .help-line { display: grid; gap: 6px; }
 .help-line.you { justify-items: end; }
 .help-line.note { justify-items: center; }
