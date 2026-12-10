@@ -1,0 +1,77 @@
+# Help for Bila Matata clients: using the dashboard
+
+This is for businesses that already use Zaina or the Menu plan. Clients sign in at https://bilamatata.com/app/ on a phone or a computer. A change made in the dashboard is live on the business's page, and in Zaina's answers, at once.
+
+## Getting help from the studio
+
+- In the dashboard: open **Help** and send a message (a question, a problem, billing, set-up or an idea). The team replies Monday to Saturday, 8 am to 6 pm, Kenya time.
+- WhatsApp: +254 752 860756. Zaina answers there at any hour and passes anything she can't answer to the team.
+- Call: +254 707 255 598. Email: hello@bilamatata.com.
+
+Zaina explains how things work, step by step. She cannot see or change a client's account: for anything about one business's own account (an invoice, a payment, a setting that isn't working, a number to connect), she takes the business's name and what's wrong and passes it to the team, who follow up.
+
+## Adding the team
+
+1. Open **Team**, then **Add a person**, and enter their email address and name.
+2. Choose their role, then tap **Add**. Leave the password empty: they get an email with a link to choose their own.
+
+- **Owner**: everything, including adding managers and owners.
+- **Manager**: prices, menu, settings and adding agents and viewers; gets every alert, including problems with the system.
+- **Agent**: answers and takes over chats, sees and handles orders and bookings; gets alerts about waiting customers, orders, bookings, payments to check and callbacks.
+- **Viewer**: sees the dashboard only; gets no alerts about chats or orders.
+
+Removing someone under **Team** stops all their alerts at once, and their linked WhatsApp number can no longer manage the business.
+
+## Alerts: on the phone, by email and on WhatsApp
+
+Each person turns on their own alerts from the **bell** at the top of the dashboard.
+
+- **On the phone**: sign in on the phone, tap the bell and switch alerts on, then allow notifications. On an iPhone, first tap Share, then Add to Home Screen, and open the dashboard from that icon.
+- **By email**: switch on "Email me about waiting chats and callbacks" in the bell. Managers add other addresses, such as an office inbox, under Settings, then Notifications (up to 2 on Starter and 5 on Full).
+- **On WhatsApp** (Starter and Full, once the business's WhatsApp is connected): in the bell, tap **Link my WhatsApp number**, then send the code shown (such as LINK 647925) from your own WhatsApp to the business's WhatsApp number within 15 minutes. Switch on **Send urgent alerts to my WhatsApp**, then tap **Send me a test alert**.
+
+WhatsApp alerts come from the business's own WhatsApp number when a customer is waiting for the team, an order comes in or needs checking, a booking request or booking payment comes in, or a customer asks for a callback.
+
+They are free: WhatsApp lets the business write free for 24 hours after a person last messaged its number. About an hour before those 24 hours run out, the person gets a reminder; replying **ON** keeps alerts free for another 24 hours. If they miss it, WhatsApp alerts pause and nothing is charged, while phone and email alerts carry on; sending ON turns them back on. A person can also choose "Also send them when paused", in which case WhatsApp charges for each alert sent while paused, and the business needs an approved message template called team_alert, which the studio helps set up.
+
+Replies a linked person can send to the business's number: **ON** (alerts on, free for 24 hours), **OFF** (WhatsApp alerts off), "ok" or "thanks" (no reply is sent), a question such as "How many orders today?" (Zaina answers from the records), or, for managers and owners, a change such as "Change the price of chicken to 450", which only happens after they reply **YES**.
+
+## The menu, catalogue and photos
+
+Everything here is under **Catalogue & prices**.
+
+- **Pasting a whole menu or price list**: tap Paste a list, paste section names on their own lines and one item per line (such as "Beef Skewers: 1200 | Grilled beef with chimichurri"), tap Read, check how many items it found, then add them. Ticking "Replace my whole price list" makes the list exactly what was pasted.
+- **Photos are safe when the list is replaced**: the photo of every removed item is kept, and goes straight back onto the new item with the same name, including its other sizes.
+- **One photo**: tap Edit on an item, then Add a photo or Change the photo. Photos are made square without cropping or stretching. **Choose from earlier pictures** shows photos kept from removed items or replaced photos. **Remove the photo** keeps it for 3 months in case it's wanted back.
+- **Many photos at once**: name each photo after its item (such as Beef Skewers.jpg; capitals, underscores and accents don't matter; Mojito.jpg goes on every size of Mojito), tap **Add many photos**, then Choose photos and select them all. Photos whose names match go straight onto their items. The rest wait below, each with a search box: type part of the item's name and tap the item.
+- **Matching later**: photos that didn't match are saved for 3 months. A card on the price list says when some are waiting, with a **Match them** button; another card offers **Put the pictures back** when items have no photo but a kept photo has the same name. Waiting photos can use up to 40 MB (about 200 photos).
+- **The menu assistant** takes changes in plain words, and **Snap your price list** turns a photo of a printed list into items to check.
+
+## QR codes, table stickers, posters, cards and the printed menu
+
+These are under **Settings**, then **QR code & link** (business cards under **Business cards**).
+
+- **The QR code** can be downloaded (PNG or SVG) or printed with **Print it**. It never changes, and the business chooses where a scan goes: its page, its website with the chat open, or its WhatsApp.
+- **Numbered table cards and stickers** print up to 200 at a time, from any starting number, so the team knows which table a scan or order came from.
+- **Stay posters** are for hotels, apartments and rentals nearby: each poster carries its own code (a number, a Roman numeral or a short mark), so the business sees which poster each chat and order came from. Guests ordering from a poster are asked for their exact delivery location, and are given the business's payment details.
+- **Download the menu** makes a printed menu from the live menu, in the business's colours and lettering, in a dark or a light look: Download (A4, for sharing and office printers) or Print-shop PDF (each page with 3 mm of bleed and crop marks, for a print shop to trim with no white edges).
+
+## Orders, bookings and payments
+
+Orders and bookings appear in the dashboard as they arrive, with alerts to the team. Customers pay the business directly: by its own payment link, or by its M-Pesa till or Paybill shown on the menu, cards and posters. Zaina and Bila Matata never collect or hold a business's customer payments.
+
+## Plan and billing
+
+- Zaina monthly invoices: Settings, then Plan & billing.
+- Set-up and project invoices (references start with BM-): https://bilamatata.com/pay, by M-Pesa or card.
+- A plan can be cancelled any time and runs to the end of the month already paid for. An invoice left unpaid after its grace period pauses Zaina until it is paid; nothing is deleted.
+
+## Common problems
+
+- **No WhatsApp alerts**: open the bell. If it says paused, send ON from your WhatsApp to the business's number, check the switch is on, and send a test alert.
+- **The LINK code didn't work**: each code works once, for 15 minutes, and must be sent from the person's own WhatsApp, not the business phone. Tap Link my WhatsApp number again for a new one.
+- **No notifications on an iPhone**: add the dashboard to the Home Screen first, open it from there, then switch alerts on.
+- **A photo didn't go onto its item**: its file name didn't match; type the item's name in the search box under the photo and tap the item.
+- **A photo went onto the wrong item**: Edit the item, then Change the photo or Choose from earlier pictures.
+- **Adding photos says there's no room**: match some waiting photos first, then add the rest.
+- **Something else isn't working**: send it through Help in the dashboard, or WhatsApp +254 752 860756, with the business's name and what happened.
