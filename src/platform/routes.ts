@@ -4,6 +4,7 @@
 //
 //   GET   /v1/platform/businesses      every business on the platform
 //   PATCH /v1/platform/businesses/:id  { status: active | paused }: the platform team pauses or resumes one
+//                                      { daily_token_cap }: its daily AI allowance, in model tokens (DAILY_TOKEN_CAP_RANGE)
 //   GET   /v1/platform/overview        every business's day: model use against its budget, chats,
 //                                      waiting handoffs, failed turns, WhatsApp; and what the platform has switched on
 //   POST  /v1/platform/businesses      { id, name, allowed_origins, business_type?, time_zone?, daily_token_cap?,
@@ -30,7 +31,7 @@ import { inBusiness, runForBusiness } from "../db/tenant.ts";
 import { businessDay } from "../gateway/spend-cap.ts";
 import { createBusinessWithOwner, findStaffByEmail, handOverBusiness, membershipsOf, ownersOf, setBusinessStatus } from "../db/platform-scope.ts";
 import { businessTiers, businessTypes, workingType, type BusinessTier, type BusinessType } from "../db/schema.ts";
-import { BillingError, choosePlan, planById, setBusinessTier, setPlatformPayments } from "../billing/store.ts";
+import { BillingError, choosePlan, planById, setBusinessTier, setDailyTokenCap, setPlatformPayments } from "../billing/store.ts";
 import { createStudioInvoice } from "../studio/invoices.ts";
 import { invoiceEmail, invoiceLink } from "../studio/pay.ts";
 import { staffOf } from "../staff/auth.ts";
@@ -46,6 +47,8 @@ import { ownerPool } from "../db/platform-db.ts";
 import { setFeaturedOnStudio } from "../studio/featured.ts";
 
 export const DEFAULT_DAILY_TOKEN_CAP = 5_000_000;
+/** A daily AI allowance the team may set: enough for a quiet day, never unlimited. */
+export const DAILY_TOKEN_CAP_RANGE = { min: 100_000, max: 1_000_000_000 } as const;
 const ADMIN_AS_OWNER = "That's a Bila Matata admin's account. Use the business owner's own email: admins already reach every business from Bila Matata → Businesses.";
 export const DEFAULT_RETENTION_DAYS = 90;
 
@@ -94,6 +97,15 @@ export function registerPlatformRoutes(app: Express, config: PlatformConfig): vo
         if (typeof req.body.platform_payments !== "boolean") return res.status(400).json({ error: "invalid_platform_payments", message: "platform_payments is true or false." });
         await setPlatformPayments(business.id, req.body.platform_payments);
         if (req.body?.status === undefined && req.body?.plan_id === undefined && req.body?.tier === undefined) return res.json({ id: business.id, status: business.status, platform_payments: req.body.platform_payments });
+      }
+      // Its daily AI allowance: at 80% Zaina moves to the cheaper model, at 100% she gives the contact line until tomorrow.
+      if (req.body?.daily_token_cap !== undefined) {
+        const cap = req.body.daily_token_cap;
+        if (!Number.isSafeInteger(cap) || cap < DAILY_TOKEN_CAP_RANGE.min || cap > DAILY_TOKEN_CAP_RANGE.max) {
+          return res.status(400).json({ error: "invalid_daily_token_cap", message: `The daily AI allowance is a whole number of tokens from ${DAILY_TOKEN_CAP_RANGE.min.toLocaleString("en-US")} to ${DAILY_TOKEN_CAP_RANGE.max.toLocaleString("en-US")}.` });
+        }
+        await setDailyTokenCap(business.id, cap);
+        if (req.body?.status === undefined && req.body?.plan_id === undefined && req.body?.tier === undefined) return res.json({ id: business.id, status: business.status, daily_token_cap: cap });
       }
       // Shown on bilamatata.com under "Businesses powered by Zaina": only once the business has agreed.
       if (req.body?.featured_on_studio !== undefined) {

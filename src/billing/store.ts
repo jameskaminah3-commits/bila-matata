@@ -329,6 +329,12 @@ export async function setBusinessTier(businessId: string, tier: BusinessTier): P
   clearBusinessCache();
 }
 
+/** How many model tokens a business's Zaina may use a day (its chats on the web and WhatsApp, and for the studio, its dashboard help too). */
+export async function setDailyTokenCap(businessId: string, cap: number): Promise<void> {
+  await ownerDb().update(businesses).set({ dailyTokenCap: cap, updatedAt: new Date() }).where(eq(businesses.id, businessId));
+  clearBusinessCache();
+}
+
 /** Whether a business may be paid through a subaccount of the platform's account: off unless the studio turns it on for it. */
 export async function setPlatformPayments(businessId: string, allowed: boolean): Promise<void> {
   await ownerDb().update(businesses).set({ platformPayments: allowed, updatedAt: new Date() }).where(eq(businesses.id, businessId));

@@ -211,6 +211,7 @@ function BusinessesTab() {
   const [adding, setAdding] = useState(false);
   const [planFor, setPlanFor] = useState<Business | null>(null);
   const [ownerFor, setOwnerFor] = useState<Business | null>(null);
+  const [allowanceFor, setAllowanceFor] = useState<Business | null>(null);
   const action = useAction();
   const reload = async () => { await Promise.all([overview.reload(), billing.reload()]); };
   const planOf = (id: string) => billing.data?.subscriptions.find((row) => row.business_id === id && row.status !== "cancelled");
@@ -267,6 +268,7 @@ function BusinessesTab() {
                     <td className="muted">{business.last_activity_at ? timeAgo(business.last_activity_at) : "—"}</td>
                     <td className="row-actions">
                       <Button small onClick={() => setPlanFor(business)}>Plan</Button>{" "}
+                      <Button small kind="ghost" onClick={() => setAllowanceFor(business)}>Allowance</Button>{" "}
                       <Button small kind="ghost" onClick={() => setOwnerFor(business)}>Owner</Button>{" "}
                       {business.status === "active" ? (
                         <Button small kind="ghost" busy={action.busy} onClick={() => {
@@ -286,8 +288,47 @@ function BusinessesTab() {
       ) : null}
       {adding ? <AddBusiness plans={plans.data ?? []} onClose={() => setAdding(false)} onAdded={async (text) => { setAdding(false); action.setMessage({ kind: "success", text }); await reload(); }} /> : null}
       {ownerFor ? <HandOver business={ownerFor} onClose={() => setOwnerFor(null)} onSaved={(text) => { setOwnerFor(null); action.setMessage({ kind: "success", text }); }} /> : null}
+      {allowanceFor ? <SetAllowance business={allowanceFor} onClose={() => setAllowanceFor(null)} onSaved={async (text) => { setAllowanceFor(null); action.setMessage({ kind: "success", text }); await reload(); }} /> : null}
       {planFor ? <SetPlan business={planFor} current={planOf(planFor.id)?.plan_id ?? null} plans={plans.data ?? []} onClose={() => setPlanFor(null)} onSaved={async (text) => { setPlanFor(null); action.setMessage({ kind: "success", text }); await reload(); }} /> : null}
     </section>
+  );
+}
+
+const ALLOWANCE_PRESETS = [2_000_000, 5_000_000, 10_000_000, 20_000_000, 50_000_000];
+/** "5M", "2.5M", "750K": tokens, as people say them. */
+const tokens = (value: number) => (value >= 1_000_000 ? `${Number((value / 1_000_000).toFixed(1))}M` : value >= 1_000 ? `${Number((value / 1_000).toFixed(1))}K` : String(value));
+
+/** A business's daily AI allowance, in model tokens: what its Zaina may use a day before she saves, then stops. */
+function SetAllowance(props: { business: Business; onClose: () => void; onSaved: (text: string) => Promise<void> }) {
+  const [value, setValue] = useState(String(props.business.daily_token_cap ?? 5_000_000));
+  const action = useAction();
+  const cap = Number(value);
+  const valid = Number.isSafeInteger(cap) && cap >= 100_000 && cap <= 1_000_000_000;
+  const share = valid && cap > 0 ? props.business.tokens_today / cap : 0;
+  return (
+    <Modal title={`Daily AI allowance · ${props.business.name}`} onClose={props.onClose}>
+      <form className="form" onSubmit={(event) => {
+        event.preventDefault();
+        if (!valid) return;
+        void action.run(async () => {
+          await api("PATCH", `/v1/platform/businesses/${props.business.id}`, { daily_token_cap: cap });
+          await props.onSaved(`${props.business.name}'s daily AI allowance is now ${cap.toLocaleString("en-US")} tokens.`);
+        });
+      }}>
+        <p className="muted">Today: <strong>{tokens(props.business.tokens_today)}</strong> used of {props.business.daily_token_cap ? tokens(props.business.daily_token_cap) : "no limit"}. At 80% of the allowance Zaina moves to the cheaper model; at 100% she replies with the contact line until tomorrow, on the website, WhatsApp and (for Bila Matata) the dashboard's Ask Zaina.</p>
+        <div className="actions start allowance-presets">
+          {ALLOWANCE_PRESETS.map((preset) => (
+            <Button key={preset} small kind={cap === preset ? "primary" : "ghost"} onClick={() => setValue(String(preset))}>{tokens(preset)}</Button>
+          ))}
+        </div>
+        <Field label="Tokens a day" hint="From 100,000 to 1,000,000,000.">
+          <input type="number" inputMode="numeric" min={100_000} max={1_000_000_000} step={100_000} required value={value} onChange={(event) => setValue(event.target.value)} />
+        </Field>
+        {valid && share >= 0.8 ? <p className="message error">Today's use is already {Math.round(share * 100)}% of this: {share >= 1 ? "Zaina would stop answering for the rest of the day." : "Zaina would move to the cheaper model."}</p> : null}
+        <Message message={action.message} />
+        <div className="actions"><Button onClick={props.onClose}>Cancel</Button><Button kind="primary" type="submit" busy={action.busy} disabled={!valid}>Save</Button></div>
+      </form>
+    </Modal>
   );
 }
 

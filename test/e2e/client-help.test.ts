@@ -154,3 +154,22 @@ test("a help chat is never left with a person the client can't hear: back to Zai
   assert.equal(next.body.status, "ok");
   assert.equal(next.body.reply, "yes", "Zaina still answers in the same chat");
 });
+
+test("the daily AI allowance: only the platform's admins set it, within its range, and the overview shows it", async () => {
+  const ops = await login("ops@example.com");
+  const set = await api("PATCH", "/v1/platform/businesses/bilamatata", { daily_token_cap: 20_000_000 }, ops);
+  assert.equal(set.status, 200, JSON.stringify(set.body));
+  assert.equal(set.body.daily_token_cap, 20_000_000);
+  const overview = await api("GET", "/v1/platform/overview", undefined, ops);
+  assert.equal(overview.body.businesses.find((business: any) => business.id === "bilamatata").daily_token_cap, 20_000_000);
+  assert.equal((await platform.db.query("select daily_token_cap from businesses where id = 'bilamatata'")).rows[0].daily_token_cap, "20000000");
+  // Never unlimited, never a typo's worth.
+  for (const bad of [null, 0, 99_999, 1.5, "5000000", 2_000_000_000]) {
+    assert.equal((await api("PATCH", "/v1/platform/businesses/bilamatata", { daily_token_cap: bad }, ops)).status, 400, String(bad));
+  }
+  // A business's own owner can't raise it, for themselves or anyone.
+  assert.ok([401, 403, 404].includes((await api("PATCH", "/v1/platform/businesses/mama", { daily_token_cap: 900_000_000 }, tokens.mama)).status));
+  assert.equal((await platform.db.query("select daily_token_cap from businesses where id = 'mama'")).rows[0].daily_token_cap, "5000000");
+  // Changing the allowance leaves the business as it was.
+  assert.equal(set.body.status, "active");
+});

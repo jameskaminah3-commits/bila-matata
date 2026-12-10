@@ -1065,3 +1065,5 @@ a.card.customer-row:hover { border-color: var(--brand); }
 .menu-ai-tick { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--ai-gold); color: #1b160c; font-weight: 800; font-size: 13px; }
 @media (max-width: 560px) { .menu-ai { padding: 18px 16px; border-radius: 18px; } .menu-ai-go { width: 100%; } .menu-ai h2 { font-size: 20px; } }
 @media (prefers-reduced-motion: reduce) { .menu-ai-working { animation: none; color: var(--ai-gold); background: none; } }
+
+.allowance-presets { flex-wrap: wrap; }
