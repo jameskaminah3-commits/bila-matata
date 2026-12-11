@@ -253,3 +253,23 @@ export async function setBusinessStatus(businessId: string, status: BusinessStat
     })
     .where(eq(businesses.id, businessId));
 }
+
+/**
+ * The teams a WhatsApp number was linked to with the LINK code from the
+ * person's own dashboard (staff_whatsapp), while they still belong to the
+ * team and their account is open: how the studio's Zaina recognises a
+ * client on its WhatsApp (src/studio/client-help.ts). Across businesses, so
+ * by the platform's own connection; it returns only ids, newest link first.
+ */
+export async function linkedTeamsOf(address: string): Promise<Array<{ businessId: string; userId: string }>> {
+  if (!/^[0-9]{8,15}$/.test(address)) return [];
+  const result = await ownerDb().execute(sql`
+    select sw.business_id, sw.user_id from staff_whatsapp sw
+    join staff_memberships m on m.business_id = sw.business_id and m.user_id = sw.user_id
+    join staff_users u on u.id = sw.user_id
+    join businesses b on b.id = sw.business_id
+    where sw.address = ${address} and sw.linked_at is not null and u.disabled_at is null
+    order by sw.linked_at desc
+    limit 5`);
+  return (result.rows as Array<{ business_id: string; user_id: string }>).map((row) => ({ businessId: row.business_id, userId: row.user_id }));
+}

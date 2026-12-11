@@ -20,6 +20,7 @@ const BASE = `http://127.0.0.1:${PORT}`;
 const ORIGIN = "https://kibanda.example";
 const APP_SECRET = "meta-app-secret-for-tests-0123456789";
 const NUMBER_ID = "100200300888";
+const STUDIO_NUMBER_ID = "100200300999";
 const OWNER = "254700111222";
 const AGENT = "254700333444";
 const CUSTOMER = "254711999888";
@@ -36,11 +37,11 @@ const price = async (name: string) => ((await staff("GET", "/price-list")).body.
 
 let counter = 0;
 /** A WhatsApp message to the business's number; resolves with everything sent back to that number for it. */
-async function whatsapp(from: string, body: string): Promise<string> {
+async function whatsapp(from: string, body: string, numberId = NUMBER_ID): Promise<string> {
   counter += 1;
   const before = texts(from).length;
-  const payload = { object: "whatsapp_business_account", entry: [{ id: "900800700888", changes: [{ field: "messages", value: {
-    messaging_product: "whatsapp", metadata: { display_phone_number: "254700500888", phone_number_id: NUMBER_ID },
+  const payload = { object: "whatsapp_business_account", entry: [{ id: numberId === NUMBER_ID ? "900800700888" : "900800700999", changes: [{ field: "messages", value: {
+    messaging_product: "whatsapp", metadata: { display_phone_number: numberId === NUMBER_ID ? "254700500888" : "254752860756", phone_number_id: numberId },
     contacts: [{ profile: { name: "Someone" }, wa_id: from }],
     messages: [{ from, id: `wamid.o-${counter}-${randomBytes(4).toString("hex")}`, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body } }],
   } }] }] };
@@ -249,6 +250,34 @@ test("alerts on WhatsApp: free while the person wrote in the last 24 hours, a fr
   assert.match(refused.body.message, /WhatsApp hasn't approved the template "team_alert"/);
   await api("DELETE", "/v1/staff/businesses/kibanda/my-whatsapp", undefined, owner);
   await link(OWNER, owner);
+});
+
+test("on the studio's own WhatsApp, a client's team member is recognised by the number they linked, and sees only what their role shows", async () => {
+  // The studio's number, connected like any business's.
+  const ops = (await api("POST", "/v1/staff/login", { email: "ops@example.com", password: PASSWORD })).body.token;
+  assert.equal((await api("PUT", "/v1/staff/businesses/bilamatata/whatsapp", { phone_number_id: STUDIO_NUMBER_ID, waba_id: "900800700999", access_token: "EAAG-test-token-0000000000" }, ops)).status, 200);
+  const studio = (from: string, body: string) => whatsapp(from, body, STUDIO_NUMBER_ID);
+  const has = (phrase: string) => `TEST:has64 ${Buffer.from(phrase).toString("base64")}`;
+
+  // The owner and the agent linked their numbers with codes from Kibanda's dashboard.
+  assert.equal(await studio(OWNER, has("RECOGNISED CLIENT ON WHATSAPP")), "yes");
+  assert.equal(await studio(OWNER, has("so you're talking to Mama, their owner")), "yes");
+  assert.equal(await studio(OWNER, has("Kibanda Kitchen")), "yes");
+  const ownerTools = await studio(OWNER, "TEST:whoami");
+  assert.match(ownerTools, /business_numbers/);
+  assert.doesNotMatch(ownerTools, /prepare_|propose_action/, "look-ups only here: changes stay on their own number or the dashboard");
+  assert.doesNotMatch(ownerTools, /list_orders/);
+  const agentTools = await studio(AGENT, "TEST:whoami");
+  assert.match(agentTools, /find_items/);
+  assert.doesNotMatch(agentTools, /business_numbers/, "no figures below a manager");
+  assert.equal(await studio(AGENT, has("their agent")), "yes");
+
+  // Anyone else writing to the studio is just a visitor; so is a team member once they unlink.
+  assert.equal(await studio(CUSTOMER, has("RECOGNISED CLIENT ON WHATSAPP")), "no");
+  assert.doesNotMatch(await studio(CUSTOMER, "TEST:whoami"), /business_numbers|find_items/, "a stranger gets none of a client's look-ups");
+  assert.equal((await api("DELETE", "/v1/staff/businesses/kibanda/my-whatsapp", undefined, agent)).status, 200);
+  assert.equal(await studio(AGENT, has("RECOGNISED CLIENT ON WHATSAPP")), "no");
+  await link(AGENT, agent);
 });
 
 test("unlinked, the number is just a customer again", async () => {
