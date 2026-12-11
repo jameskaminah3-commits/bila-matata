@@ -13,7 +13,7 @@ const ROLE_TEXT: Record<Role, string> = {
   viewer: "Viewer: reads chats and knowledge",
   agent: "Agent: answers chats",
   manager: "Manager: settings, knowledge, people, reports",
-  owner: "Owner: everything, including WhatsApp and secrets",
+  owner: "Owner: everything, including managers, the plan and WhatsApp",
 };
 
 export function TeamPage(props: { businessId: string; role: Role; me: Me }) {
