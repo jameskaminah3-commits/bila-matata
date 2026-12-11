@@ -100,12 +100,26 @@ Do this together, on the owner's phone if that's what they'll use.
    services, tables and the schedule (Services), and the price list
    (Prices). Every price Zaina quotes comes from here.
 7. **Alerts** (Settings → Notifications): at least one email that gets
-   every lead and booking; add team members under Team.
+   every lead and booking; add team members under Team (the director as a
+   manager, the floor or front-desk lead as an agent). Then each person, on
+   their own phone, opens the **bell**: alerts on the phone (on an iPhone,
+   Add to Home Screen first), and on WhatsApp (Link my WhatsApp number, send
+   the `LINK` code from their own WhatsApp to the business's number, switch
+   on Send urgent alerts to my WhatsApp, then Send me a test alert).
+   WhatsApp alerts are free while the person has written to the business's
+   number in the last 24 hours: tell them to reply **ON** to the daily
+   reminder. Leave "Also send them when paused" off unless they accept that
+   WhatsApp charges for those.
 8. **Payments and rules** (Full plan, Settings → Bookings & payments): the owner
    connects **their own** M-Pesa or card account. Test with a small amount.
 9. **Try it** (Setup → Try Zaina): the owner asks ten questions their
    customers really ask. Every answer that's wrong or missing gets fixed
    now, in Knowledge or the interview.
+10. **Show them Ask Zaina** (Help & support): our own Zaina, who knows their
+   account. "What's left to set up?" and "Which items have no photo?" get
+   answers about their business; a manager can ask for a price change and
+   tap Apply. Once their number is linked, she also recognises them when
+   they message us on WhatsApp (+254 752 860756).
 
 ### Their rules, not the usual ones
 
@@ -122,6 +136,11 @@ cancellation before going live.
 
 ### A. No website
 
+- **Photos for a whole menu**: name each photo file after its item
+  (Beef Skewers.jpg; Mojito.jpg fits every size of Mojito) and use **Add
+  many photos** (Catalogue & prices); the rest wait under a search box to be
+  matched. A photo of a removed or changed item is kept for 90 days, and a
+  replaced list gets its photos back by name.
 - **Catalogue** (menu): what they sell. The quickest way is **Snap your
   price list**: a photo of their board, menu or written list, read by Zaina
   into items they check before adding. Or **Add an item**: a photo from the

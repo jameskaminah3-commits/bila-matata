@@ -128,6 +128,50 @@ Never set or send a password for them.
   database, compare, and copy back only what's needed. Tell affected
   clients what happened and what was restored.
 
+## A client's list was replaced and the photos are gone
+
+1. Catalogue & prices: if a card offers **Put the pictures back**, tap it:
+   photos of removed items are kept for 90 days (up to 40 MB a business) and
+   go back onto items with the same names.
+2. Photos older than that, or lost before 4 December 2026: the client adds
+   them again with **Add many photos**, each file named after its item.
+3. A database backup only helps on a paid database plan. Never restore a
+   backup over the live database: every business would lose what it saved
+   since.
+
+## WhatsApp team alerts don't arrive
+
+1. Ask the person to open the bell. **Paused**: they send ON from their own
+   WhatsApp to the business's number (free for the next 24 hours).
+2. Not linked: Link my WhatsApp number, and send the code within 15
+   minutes, from their own WhatsApp (not the business phone).
+3. "WhatsApp hasn't approved the template team_alert": only with "Also send
+   them when paused" on. Turn it off, or create the template (Utility,
+   English, body with three blanks) in WhatsApp Manager for that number.
+4. Still nothing: check the business's WhatsApp connection (Settings →
+   WhatsApp) and the log for `[alerts] … WhatsApp alert not sent`.
+
+## Zaina only replies with the contact line
+
+The business used its daily AI allowance. Bila Matata → Businesses: the row
+shows "Budget used" in Model use today. Raise it with **Allowance** (it
+resets each day). For the studio's own business, remember its allowance
+also serves its WhatsApp and every client's Ask Zaina.
+
+## Ask Zaina says help isn't available
+
+The service has no model key, or the studio's business is missing or over
+its allowance. Check the model key in Railway, then Bila Matata →
+Businesses → Bila Matata → Allowance.
+
+## The database's monthly data allowance is used up
+
+Supabase → Usage → Egress over 100%: on the free plan the project can be
+restricted until the billing cycle resets. Pictures are served from memory
+after their first read, so egress should stay low; if it climbs again, look
+for a dashboard left open on a page that refreshes often, and consider the
+paid plan (which also brings daily backups).
+
 ## Rotating the secrets key
 
 Set the new key as `PLATFORM_SECRETS_KEY` with a new `PLATFORM_SECRETS_KEY_ID`,

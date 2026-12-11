@@ -51,12 +51,58 @@ talks to a client's system.
   studio's switch: platform admins only.
 - Every business table keeps row-level security: a query runs as the
   restricted role, scoped to one business.
+- Owners: managers and owners, the plan, WhatsApp (Connect with Facebook)
+  and websites for the widget. Secrets (keys for systems Zaina uses, a
+  WhatsApp token pasted by hand) and API keys for a business's own system:
+  the studio's admins only; an owner can't see even their names.
+- The daily AI allowance: the studio's admins only (`PATCH
+  /v1/platform/businesses/:id { daily_token_cap }`), 100,000 to
+  1,000,000,000 tokens, never unlimited.
+
+## The studio's Zaina and client accounts
+
+Ask Zaina (dashboard → Help & support) and the studio's WhatsApp know a
+client's business only when it's proven who is asking
+(`src/studio/client-help.ts`):
+
+- In the dashboard, only from the sign-in: each chat is tied to that person
+  and that business (`client_help_sessions`), checked on every message;
+  another business or person using a chat's id gets a chat of its own, and
+  someone outside a business is told "not found".
+- On WhatsApp, only from a number the person linked to their team with the
+  `LINK` code from their own dashboard (`linkedTeamsOf`): WhatsApp vouches
+  for the sender's number, the code proved it's theirs. Look-ups only there;
+  a number linked to more than one team gets general help.
+- Membership is checked on every message: a removed person, or an unlinked
+  number, loses it at once.
+- She sees counts and settings, never a customer's details or a secret, and
+  each role gets only what its dashboard shows (figures and changes for
+  managers and owners).
+- She changes nothing herself: a prepared change applies once, within 30
+  minutes, when a manager taps Apply; other help is a button from a fixed
+  list, each an ordinary request with the person's own rights.
+
+## Team alerts and earlier pictures
+
+- WhatsApp team alerts go only to the business's own team members, to a
+  number each proved with the `LINK` code, from the business's own number.
+- Photos of removed or changed items (`catalogue_image_library`) stay inside
+  the business under row-level security, are served only to its signed-in
+  team, and are cleared once older than 90 days (when the next photo is
+  kept), or beyond 40 MB a business, oldest first.
 
 ## Rules that are checked by tests
 
 No other AI product named, no card numbers or PINs asked for, no internals
 shown, only the business's own phone numbers and listed amounts:
 `src/eval/checks.ts`, run on the real model with `npm run eval`.
+
+Who may see and do what, end to end: `test/e2e/client-help.test.ts` (Ask
+Zaina: sign-in only, roles, no taking over a chat, removal, buttons, the
+allowance), `test/e2e/owner-whatsapp.test.ts` (free alerts, ON and OFF, the
+studio's WhatsApp recognising linked numbers only) and
+`test/e2e/catalogue-orders.test.ts` (earlier pictures never cross
+businesses).
 
 ## Known limits
 

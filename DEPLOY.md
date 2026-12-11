@@ -44,6 +44,11 @@ Railway's **Variables**. Don't paste them into chats, issues or commits.
 The first release creates every table, the restricted `zaina_app` role, the
 studio's own business (`bilamatata`), its price list and what its Zaina knows.
 
+The free plan has no backups and 5 GB of data out a month. Pictures are
+served from memory after their first read, which keeps that low; for a
+service clients depend on, the paid plan is recommended for its daily
+backups. Never restore a backup over the live database.
+
 ## 2. The service (Railway)
 
 1. **New Project → Deploy from GitHub repo →** `jameskaminah3-commits/bila-matata`.
@@ -456,6 +461,19 @@ linked to its Meta Business portfolio:
 6. **Go live**: switch the app from *Development* to **Live** (top bar). Send
    a WhatsApp message to the connected number and watch it arrive in that
    business's Inbox, with Zaina's answer.
+
+**The studio's own number.** Connect +254 752 860756 to the studio's own
+business (`bilamatata`) like any client's: its Zaina then answers there,
+runs the roleplay for prospects, and recognises clients' team members by
+the numbers they linked. Test it from a phone that isn't linked to the
+studio's own team (a linked number reaches the owner's assistant instead).
+
+**Team alerts.** Free alerts need nothing here. Only if a team member turns
+on "Also send them when paused", that business's WhatsApp account needs an
+approved template: name `team_alert`, category Utility, language English,
+body `New alert for {{1}}: {{2}}. Open it here: {{3}} You get this because
+your number is linked to your team account.` The reminder job runs every 5
+minutes (`ALERT_REMINDER_INTERVAL_MS` to change it).
 
 ## Optional, later
 

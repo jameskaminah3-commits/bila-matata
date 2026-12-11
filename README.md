@@ -109,6 +109,11 @@ or bookings (`src/billing/tier-gate.ts`, `workingType` in `src/db/schema.ts`).
   (Starter 2, Full 5; a plan's `notification_emails` overrides it). They are
   sent through the same email setup as everything else (Resend), so without
   `RESEND_API_KEY` nothing is sent (`src/notifications/`).
+- **Alerts on WhatsApp.** From the bell, each team member links their own
+  WhatsApp number (the `LINK` code) and gets urgent alerts from the
+  business's number, free while they've written to it in the last 24 hours
+  (a reminder asks them to reply ON); paid alerts through the template
+  `team_alert` only if they choose (`src/conversations/team-alerts.ts`).
 
 ## A front door and a brand for every business
 
@@ -139,6 +144,15 @@ or bookings (`src/billing/tier-gate.ts`, `workingType` in `src/db/schema.ts`).
   `/brand/<business id>/<logo|cover>`), colour, welcome line, and whether the
   chat shows Zaina's face or the logo. Applied to the widget, the front door
   and the booking payment page. `src/brand/`.
+- **Table codes, stay posters and the printed menu.** Numbered table cards
+  and stickers (up to 200 a run), posters for nearby places to stay (each
+  with its own code, recognised on WhatsApp too), and a premium printed
+  menu (Dark or Light, A4 or a print-shop PDF with bleed and crop marks).
+  `src/frontdoor/stay.ts`, `web/console/pages/front-door.tsx`.
+- **Earlier pictures.** A photo of a removed or changed item is kept for 90
+  days and put back by name when a list is replaced; Add many photos
+  matches a whole folder by file name. Pictures are served from a memory
+  cache by fingerprint (`src/prices/library.ts`, `src/db/picture-cache.ts`).
 - **Money.** Zaina never collects or holds money: customers pay the
   business's own account. Being paid through a subaccount of the platform's
   account is off unless the studio turns it on for a business (Plan →
@@ -151,6 +165,14 @@ See `docs/ROADMAP.md` for the phases, `docs/INTEGRATION.md` for connecting a cli
 A business's team asks for help from its dashboard (Help & support); the
 studio answers from its own (Bila Matata → Support). Each side is emailed
 about the other's message (`src/support/`).
+
+At the top of Help & support, **Ask Zaina** is the studio's Zaina knowing
+the signed-in business: its set-up, photos, alerts and what's waiting, by
+the person's role, with changes a manager applies by tapping Apply. On the
+studio's WhatsApp (+254 752 860756) she recognises a client's team member
+by the number they linked, for look-ups only (`src/studio/client-help.ts`).
+On bilamatata.com and its WhatsApp she also runs a live roleplay for
+prospects, when asked (`src/studio/roleplay.ts`).
 
 ## Payments: who is paid for what
 
