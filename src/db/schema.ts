@@ -213,6 +213,8 @@ export const staffUsers = pgTable("staff_users", {
   disabledAt: timestamp("disabled_at", { withTimezone: true, mode: "date" }),
   /** Null until someone who signed up themselves confirms their email. */
   emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true, mode: "date" }),
+  /** Until when this account signs in without the emailed code, for an app store's review (migration 0054); null otherwise. */
+  reviewSignInUntil: timestamp("review_sign_in_until", { withTimezone: true, mode: "date" }),
   createdAt: createdAt(),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
 });

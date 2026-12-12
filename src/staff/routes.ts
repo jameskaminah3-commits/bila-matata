@@ -45,7 +45,7 @@ import { consumeLimits } from "../gateway/rate-limit.ts";
 import { visitorKey } from "../gateway/visitor.ts";
 import { sendEmail } from "../platform/mailer.ts";
 import { requireBusinessRole, requireStaff, requireStudioForKeys, ROLE_RANK, setConsoleCookie, staffOf } from "./auth.ts";
-import { checkSignInCode, isTrustedDevice, maskEmail, sendSignInCode, trustDevice } from "./two-step.ts";
+import { checkSignInCode, maskEmail, sendSignInCode, signsInWithoutCode, trustDevice } from "./two-step.ts";
 import { addedEmail, canEmailLinks, inviteEmail, passwordChangedEmail, passwordLink, passwordLinkToken, readPasswordLinkToken, resetEmail, unknownPassword } from "./password-links.ts";
 import { hashPassword, passwordProblem, verifyAgainstNothing, verifyPassword } from "./passwords.ts";
 import { issueStaffToken } from "./tokens.ts";
@@ -148,7 +148,7 @@ export function registerStaffAccountRoutes(app: Express, config: PlatformConfig)
         return res.status(outcome.status).json(outcome.body);
       }
       // The same two steps as the dashboard: the API is no way around the emailed code.
-      if (process.env.SIGN_IN_CODES !== "off" && canEmailLinks(config) && !(await isTrustedDevice(secret, outcome.user, req.body?.device))) {
+      if (process.env.SIGN_IN_CODES !== "off" && canEmailLinks(config) && !(await signsInWithoutCode(secret, outcome.user, req.body?.device))) {
         const challenge = await sendSignInCode(secret, outcome.user, req.body?.target === "admin" ? "admin" : "app");
         return res.status(202).json({ code_required: true, challenge, sent_to: maskEmail(outcome.user.email) });
       }

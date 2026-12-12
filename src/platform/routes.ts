@@ -29,7 +29,7 @@ import type { PlatformConfig } from "../config.ts";
 import { anyBusinessById, clearBusinessCache, everyBusiness } from "../businesses/registry.ts";
 import { inBusiness, runForBusiness } from "../db/tenant.ts";
 import { businessDay } from "../gateway/spend-cap.ts";
-import { createBusinessWithOwner, findStaffByEmail, handOverBusiness, membershipsOf, ownersOf, setBusinessStatus } from "../db/platform-scope.ts";
+import { createBusinessWithOwner, findStaffByEmail, handOverBusiness, membershipsOf, ownersOf, setBusinessStatus, reviewSignIns, setReviewSignIn } from "../db/platform-scope.ts";
 import { businessTiers, businessTypes, workingType, type BusinessTier, type BusinessType } from "../db/schema.ts";
 import { BillingError, choosePlan, planById, setBusinessTier, setDailyTokenCap, setPlatformPayments } from "../billing/store.ts";
 import { createStudioInvoice } from "../studio/invoices.ts";
@@ -153,9 +153,29 @@ export function registerPlatformRoutes(app: Express, config: PlatformConfig): vo
     }
   });
 
+  // An app store's review (WhatsApp's, for Connect with Facebook): the business's owner signs in without the emailed code, for 7 to 30 days.
+  app.put("/v1/platform/businesses/:businessId/review-sign-in", staff, requirePlatformAdmin, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const business = await anyBusinessById(String(req.params.businessId));
+      if (!business) return res.status(404).json({ error: "not_found" });
+      const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
+      const days = req.body?.days;
+      if (!email) return res.status(400).json({ error: "email_required", message: "Give the review account's email." });
+      if (![0, 7, 14, 30].includes(days)) return res.status(400).json({ error: "invalid_days", message: "days is 7, 14 or 30 (0 turns it off)." });
+      const until = days === 0 ? null : new Date(Date.now() + days * 86_400_000);
+      const result = await setReviewSignIn(business.id, email, until);
+      if (!result.ok) return res.status(result.status).json({ error: result.error, message: result.message });
+      console.warn(`[platform] review sign-in for ${business.id} ${until ? `on until ${until.toISOString()}` : "off"}, by ${staffOf(req).user.email}`);
+      res.json({ business_id: business.id, email: email.toLowerCase(), until });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.get("/v1/platform/overview", staff, requirePlatformAdmin, async (_req: Request, res: Response, next: NextFunction) => {
     try {
       const businesses = await everyBusiness();
+      const reviews = await reviewSignIns();
       const rows = await Promise.all(businesses.map((business) => runForBusiness(business.id, () => inBusiness(async (_db, client) => {
         const { rows: [row] } = await client.query<{
           tokens_today: string | null; chats_7d: number; waiting: number; turns_24h: number; failed_24h: number;
@@ -192,6 +212,7 @@ export function registerPlatformRoutes(app: Express, config: PlatformConfig): vo
           status: business.status,
           tokens_today: Number(row.tokens_today ?? 0),
           daily_token_cap: business.dailyTokenCap,
+          review_sign_in: reviews.get(business.id) ?? null,
           chats_7d: row.chats_7d,
           waiting: row.waiting,
           turns_24h: row.turns_24h,

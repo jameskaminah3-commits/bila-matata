@@ -36,6 +36,7 @@ type Overview = {
     status: "onboarding" | "active" | "paused";
     tokens_today: number;
     daily_token_cap: number | null;
+    review_sign_in: { email: string; until: string } | null;
     chats_7d: number;
     waiting: number;
     turns_24h: number;
@@ -212,6 +213,7 @@ function BusinessesTab() {
   const [planFor, setPlanFor] = useState<Business | null>(null);
   const [ownerFor, setOwnerFor] = useState<Business | null>(null);
   const [allowanceFor, setAllowanceFor] = useState<Business | null>(null);
+  const [reviewFor, setReviewFor] = useState<Business | null>(null);
   const action = useAction();
   const reload = async () => { await Promise.all([overview.reload(), billing.reload()]); };
   const planOf = (id: string) => billing.data?.subscriptions.find((row) => row.business_id === id && row.status !== "cancelled");
@@ -254,7 +256,10 @@ function BusinessesTab() {
                       <span className={`chip${business.tier === "full" ? " ok" : ""}`}>{TIER_NAMES[business.tier]}</span>
                       <div className="muted small">{plan ? plan.plan_name : "No plan: billed by hand"}</div>
                     </td>
-                    <td>{business.status === "active" ? <span className="chip ok">Live</span> : business.status === "onboarding" ? <span className="chip">Setting up</span> : <span className="chip waiting">Paused</span>}</td>
+                    <td>
+                      {business.status === "active" ? <span className="chip ok">Live</span> : business.status === "onboarding" ? <span className="chip">Setting up</span> : <span className="chip waiting">Paused</span>}
+                      {business.review_sign_in ? <div><span className="chip waiting" title={`${business.review_sign_in.email} signs in without the emailed code`}>Review sign-in until {new Date(business.review_sign_in.until).toLocaleDateString()}</span></div> : null}
+                    </td>
                     <td className="number">
                       {count(business.tokens_today)}{business.daily_token_cap ? ` of ${count(business.daily_token_cap)}` : ""}
                       {share !== null && share >= 0.8 ? <span className={`status ${share >= 1 ? "critical" : "warning"}`}><Icon name="alert" size={13} />{share >= 1 ? "Budget used" : "Near budget"}</span> : null}
@@ -269,6 +274,7 @@ function BusinessesTab() {
                     <td className="row-actions">
                       <Button small onClick={() => setPlanFor(business)}>Plan</Button>{" "}
                       <Button small kind="ghost" onClick={() => setAllowanceFor(business)}>Allowance</Button>{" "}
+                      <Button small kind="ghost" onClick={() => setReviewFor(business)}>Review</Button>{" "}
                       <Button small kind="ghost" onClick={() => setOwnerFor(business)}>Owner</Button>{" "}
                       {business.status === "active" ? (
                         <Button small kind="ghost" busy={action.busy} onClick={() => {
@@ -288,9 +294,50 @@ function BusinessesTab() {
       ) : null}
       {adding ? <AddBusiness plans={plans.data ?? []} onClose={() => setAdding(false)} onAdded={async (text) => { setAdding(false); action.setMessage({ kind: "success", text }); await reload(); }} /> : null}
       {ownerFor ? <HandOver business={ownerFor} onClose={() => setOwnerFor(null)} onSaved={(text) => { setOwnerFor(null); action.setMessage({ kind: "success", text }); }} /> : null}
+      {reviewFor ? <ReviewSignIn business={reviewFor} onClose={() => setReviewFor(null)} onSaved={async (text) => { setReviewFor(null); action.setMessage({ kind: "success", text }); await reload(); }} /> : null}
       {allowanceFor ? <SetAllowance business={allowanceFor} onClose={() => setAllowanceFor(null)} onSaved={async (text) => { setAllowanceFor(null); action.setMessage({ kind: "success", text }); await reload(); }} /> : null}
       {planFor ? <SetPlan business={planFor} current={planOf(planFor.id)?.plan_id ?? null} plans={plans.data ?? []} onClose={() => setPlanFor(null)} onSaved={async (text) => { setPlanFor(null); action.setMessage({ kind: "success", text }); await reload(); }} /> : null}
     </section>
+  );
+}
+
+/**
+ * An app store's review (WhatsApp's, for Connect with Facebook): the business's
+ * own owner account signs in with its password alone, without the emailed
+ * code, for 7 to 30 days. The server allows it only for the owner of exactly
+ * this one business who isn't an admin, and it turns itself off.
+ */
+function ReviewSignIn(props: { business: Business; onClose: () => void; onSaved: (text: string) => Promise<void> }) {
+  const current = props.business.review_sign_in;
+  const [email, setEmail] = useState(current?.email ?? "");
+  const [days, setDays] = useState("14");
+  const action = useAction();
+  const save = (on: boolean) => action.run(async () => {
+    const result = await api<{ until: string | null }>("PUT", `/v1/platform/businesses/${props.business.id}/review-sign-in`, { email: on ? email : current!.email, days: on ? Number(days) : 0 });
+    await props.onSaved(result.until ? `${on ? email : current!.email} signs in without the emailed code until ${new Date(result.until).toLocaleDateString()}.` : "Review sign-in is off: the emailed code is back.");
+  });
+  return (
+    <Modal title={`App review sign-in · ${props.business.name}`} onClose={props.onClose}>
+      <form className="form" onSubmit={(event) => { event.preventDefault(); void save(true); }}>
+        <p className="muted">For an app store's reviewers, who can't receive your emailed codes. The account signs in with its password alone until the date you choose, then the code is back by itself. Only for an account that owns this business and no other, never an admin's: make one just for the review, on a demo business with no real customers.</p>
+        {current ? (
+          <div className="stack-tight">
+            <p className="message">On for <strong>{current.email}</strong> until {new Date(current.until).toLocaleString()}.</p>
+            <div className="actions start"><Button small kind="ghost" busy={action.busy} onClick={() => void save(false)}>Turn off now</Button></div>
+          </div>
+        ) : null}
+        <Field label="The review account's email"><input type="email" required value={email} onChange={(event) => setEmail(event.target.value)} placeholder="reviewer@bilamatata.com" /></Field>
+        <Field label="For">
+          <select value={days} onChange={(event) => setDays(event.target.value)}>
+            <option value="7">7 days</option>
+            <option value="14">14 days</option>
+            <option value="30">30 days</option>
+          </select>
+        </Field>
+        <Message message={action.message} />
+        <div className="actions"><Button onClick={props.onClose}>Cancel</Button><Button kind="primary" type="submit" busy={action.busy}>{current ? "Extend" : "Turn on"}</Button></div>
+      </form>
+    </Modal>
   );
 }
 

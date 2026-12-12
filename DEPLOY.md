@@ -462,6 +462,15 @@ linked to its Meta Business portfolio:
    a WhatsApp message to the connected number and watch it arrive in that
    business's Inbox, with Zaina's answer.
 
+**The app review.** WhatsApp's reviewers sign in to test Connect with
+Facebook, and can't receive the emailed code. Make a demo business just for
+them (Bila Matata → Businesses → Add a business: "Bila Matata Demo", Tables,
+Full, no plan, owner reviewer@bilamatata.com, routed to your inbox in
+Cloudflare Email Routing), sign in once yourself to check it, then on its
+row choose **Review**, its owner's email and 14 days. Give the reviewers
+that email and password. When the review is done, choose Review → Turn off
+now (it also lapses by itself).
+
 **The studio's own number.** Connect +254 752 860756 to the studio's own
 business (`bilamatata`) like any client's: its Zaina then answers there,
 runs the roleplay for prospects, and recognises clients' team members by

@@ -55,6 +55,11 @@ talks to a client's system.
   and websites for the widget. Secrets (keys for systems Zaina uses, a
   WhatsApp token pasted by hand) and API keys for a business's own system:
   the studio's admins only; an owner can't see even their names.
+- Sign-in for an app store's review (Bila Matata → Businesses → Review):
+  the studio's admins only, for the owner of exactly one business who isn't
+  an admin, for 7, 14 or 30 days; that account signs in with its password
+  alone, and the emailed code comes back by itself. Each use is logged; the
+  row shows it while it's on (`signsInWithoutCode`, migration 0054).
 - The daily AI allowance: the studio's admins only (`PATCH
   /v1/platform/businesses/:id { daily_token_cap }`), 100,000 to
   1,000,000,000 tokens, never unlimited.

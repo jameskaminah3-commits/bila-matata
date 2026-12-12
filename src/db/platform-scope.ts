@@ -273,3 +273,29 @@ export async function linkedTeamsOf(address: string): Promise<Array<{ businessId
     limit 5`);
   return (result.rows as Array<{ business_id: string; user_id: string }>).map((row) => ({ businessId: row.business_id, userId: row.user_id }));
 }
+
+/**
+ * Opens (or closes, with null) an account's sign-in without the emailed code,
+ * for an app store's review. Only the owner of exactly this one business, and
+ * never an admin: a review login can't reach any other business.
+ */
+export async function setReviewSignIn(businessId: string, email: string, until: Date | null): Promise<{ ok: true } | { ok: false; status: number; error: string; message: string }> {
+  const [user] = await ownerDb().select().from(staffUsers).where(eq(staffUsers.email, email.trim().toLowerCase())).limit(1);
+  if (!user) return { ok: false, status: 404, error: "no_account", message: "No account has that email." };
+  if (until && user.isPlatformAdmin) return { ok: false, status: 409, error: "admin_account", message: "An admin's own account always uses the emailed code." };
+  const memberships = (await ownerDb().execute(sql`select business_id, role from staff_memberships where user_id = ${user.id}`)).rows as Array<{ business_id: string; role: string }>;
+  if (until && (memberships.length !== 1 || memberships[0].business_id !== businessId || memberships[0].role !== "owner")) {
+    return { ok: false, status: 409, error: "not_review_account", message: "Use an account that owns this business and no other: make one just for the review." };
+  }
+  if (!until && !memberships.some((membership) => membership.business_id === businessId)) return { ok: false, status: 404, error: "no_account", message: "That account isn't on this business." };
+  await ownerDb().update(staffUsers).set({ reviewSignInUntil: until, updatedAt: new Date() }).where(eq(staffUsers.id, user.id));
+  return { ok: true };
+}
+
+/** The accounts open for review now, by their one business: shown on the admins' Businesses list. */
+export async function reviewSignIns(now = new Date()): Promise<Map<string, { email: string; until: Date }>> {
+  const rows = (await ownerDb().execute(sql`
+    select m.business_id, u.email, u.review_sign_in_until as until from staff_users u join staff_memberships m on m.user_id = u.id
+    where u.review_sign_in_until > ${now} and not u.is_platform_admin`)).rows as Array<{ business_id: string; email: string; until: Date | string }>;
+  return new Map(rows.map((row) => [row.business_id, { email: row.email, until: new Date(row.until) }]));
+}

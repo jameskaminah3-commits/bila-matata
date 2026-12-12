@@ -26,7 +26,7 @@ import { deletePushSubscription, getStaffUser, membershipsOf, pushSubscriptionCo
 import { consumeLimits } from "../gateway/rate-limit.ts";
 import { visitorKey } from "../gateway/visitor.ts";
 import { canEmailLinks } from "../staff/password-links.ts";
-import { checkSignInCode, isTrustedDevice, maskEmail, resendSignInCode, sendSignInCode, trustDevice } from "../staff/two-step.ts";
+import { checkSignInCode, maskEmail, resendSignInCode, sendSignInCode, signsInWithoutCode, trustDevice } from "../staff/two-step.ts";
 import { clearConsoleCookie, requireStaff, setConsoleCookie, staffOf } from "../staff/auth.ts";
 import { signIn } from "../staff/routes.ts";
 import { issueStaffToken } from "../staff/tokens.ts";
@@ -151,7 +151,7 @@ export function registerConsoleRoutes(app: Express, config: PlatformConfig): voi
         if (outcome.retryAfterSeconds) res.setHeader("Retry-After", String(outcome.retryAfterSeconds));
         return res.status(outcome.status).json(outcome.body);
       }
-      if (twoStep() && !(await isTrustedDevice(secret, outcome.user, req.body?.device))) {
+      if (twoStep() && !(await signsInWithoutCode(secret, outcome.user, req.body?.device))) {
         const challenge = await sendSignInCode(secret, outcome.user, req.body?.target === "admin" ? "admin" : "app");
         return res.status(202).json({ code_required: true, challenge, sent_to: maskEmail(outcome.user.email) });
       }

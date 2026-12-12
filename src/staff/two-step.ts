@@ -159,3 +159,16 @@ export async function pruneSignInRecords(): Promise<void> {
   await ownerPool().query(`delete from staff_sign_in_codes where created_at < now() - interval '1 day'`);
   await ownerPool().query(`delete from staff_trusted_devices where expires_at < now()`);
 }
+
+/**
+ * Whether this sign-in may skip the emailed code: a device the person
+ * trusted, or an account an admin opened for an app store's review (until
+ * its date, never an admin's own account). Both sign-in routes ask this.
+ */
+export async function signsInWithoutCode(secret: string, user: StaffUser, device: unknown, now = new Date()): Promise<boolean> {
+  if (user.reviewSignInUntil && user.reviewSignInUntil > now && !user.isPlatformAdmin) {
+    console.warn(`[staff] review sign-in without the emailed code: ${maskEmail(user.email)} (until ${user.reviewSignInUntil.toISOString()})`);
+    return true;
+  }
+  return isTrustedDevice(secret, user, device);
+}
