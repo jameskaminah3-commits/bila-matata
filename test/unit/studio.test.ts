@@ -261,7 +261,9 @@ test("public pages, the price list and the studio's knowledge describe a softwar
   // The studio never presents itself as a travel business; the one exception is its client work (Tembea Bila Matata is a travel platform it built).
   const withoutWork = renderHome(PAGE).replace(/<section class="band alt" id="work"[\s\S]*?<\/section>/, "");
   assert.doesNotMatch(withoutWork, neverNamed, "home");
-  assert.match(text(renderHome(PAGE)), /for hotels, lodges, villas and stays/i, "the home page speaks to hospitality");
+  // Hospitality on the home page: a tab of the live demo, and first in the list of who Zaina serves.
+  assert.match(text(renderHome(PAGE)), /Hotel (&|&amp;) Stays/, "the home page shows a hotel at work");
+  assert.match(text(renderHome(PAGE)), /Hotels and lodges/, "the home page speaks to hospitality");
   const knowledge = path.join(REPO, "knowledge", STUDIO.businessId);
   const files = readdirSync(knowledge);
   assert.ok(files.includes("about-bila-matata.md"), "the release step looks for this file");

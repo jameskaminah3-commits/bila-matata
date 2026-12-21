@@ -243,8 +243,6 @@ table.compare { width: 100%; min-width: 640px; border-collapse: collapse; font-s
 /* The price and its button, set in a panel of their own beside the details. */
 .plan-extra-cta { align-self: start; display: flex; flex-direction: column; align-items: flex-start; padding: 26px; border-radius: 16px; background: var(--surface-2); border: 1px solid var(--line); }
 @media (min-width: 761px) { .plan-extra-cta { position: sticky; top: 88px; } }
-.plan-menu .plan-menu-why { margin-top: 18px; font-size: 0.74rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink); }
-.plan-menu .plan-menu-why + ul { margin-top: 10px; }
 .plan-menu li strong { color: var(--ink); }
 .plan-menu .plan-menu-note { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 0.95rem; }
 @media (max-width: 760px) { .plan-extra { grid-template-columns: minmax(0, 1fr); } }

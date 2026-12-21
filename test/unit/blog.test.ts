@@ -68,6 +68,6 @@ test("the index, the feed and the home page all lead to every article", () => {
   assert.match(feed, /<atom:link href="https:\/\/bilamatata\.com\/blog\/feed\.xml" rel="self"/);
   const home = renderHome(PAGE);
   assert.match(home, /<a href="\/blog"[^>]*>Blog<\/a>/, "in the main navigation");
-  assert.equal((home.match(/<article class="post-card">/g) ?? []).length, 3, "the three newest on the home page");
+  assert.equal((home.match(/<article class="post-card post-mini">/g) ?? []).length, 3, "the three newest on the home page, beside the questions");
   assert.match(home, /<link rel="alternate" type="application\/rss\+xml"/);
 });

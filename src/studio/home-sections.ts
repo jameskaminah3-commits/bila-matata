@@ -1,8 +1,8 @@
 // src/studio/home-sections.ts
 //
 // The home page's sections that sell Zaina by what the business gets out of
-// it: who she is (a team member, with a face), the hospitality sample, what
-// each plan pays for, and what she could be worth to a particular business,
+// it: who she is (a team member, with a face, in the hero), what each plan
+// pays for, and what she could be worth to a particular business,
 // worked out on that business's own numbers (arithmetic, not a promise).
 //
 // Pure HTML builders, with the styles and the small script that make them
@@ -64,64 +64,6 @@ export function renderIndustryPicker(): string {
       </div>`;
 }
 
-export function renderMeetZaina(icons: Icons): string {
-  const traits: Array<[string, string, string]> = [
-    [icons.spark, "Greets every customer like your best host", "Warm, quick and by name, at midnight as much as at noon."],
-    [icons.lock, "Knows your business by heart, and never guesses", "Your rooms, rates, hours and house rules. If it isn't in your information, she says so and asks your team."],
-    [icons.people, "Works as part of your team", "She says “we” and “our”, brings in a person for what needs one, and hands the whole chat over."],
-    [icons.moon, "Never takes a night off", "Weekends, Sundays and 2 am: the enquiry gets an answer while the others are still asleep."],
-  ];
-  return `<section class="band alt" id="meet" aria-labelledby="meet-title">
-  <div class="wrap meet">
-    <div class="meet-portrait">
-      <div class="meet-ring"><img src="/site/zaina.svg" alt="Zaina" width="320" height="320" loading="lazy"></div>
-      <div class="meet-tag meet-tag-a">${icons.chat}<span>Replies in seconds</span></div>
-      <div class="meet-tag meet-tag-b">${icons.calendar}<span>Checks your calendar</span></div>
-    </div>
-    <div>
-      <p class="eyebrow">Meet Zaina</p>
-      <h2 id="meet-title">The newest member of your team, from day one</h2>
-      <p class="lede">When Zaina starts at your business she gets a role on your team, learns your information, and takes her first guest the same day. Your customers meet a friendly, capable team member, not a menu.</p>
-      <ul class="trait-list">
-        ${traits.map(([icon, title, text]) => `<li><span class="icon" aria-hidden="true">${icon}</span><div><h3>${esc(title)}</h3><p>${esc(text)}</p></div></li>`).join("\n        ")}
-      </ul>
-      <p class="fine">Zaina is a digital team member, and she says so honestly if a customer sincerely asks. She never pretends to be a person.</p>
-      <div class="cta-row"><a class="btn btn-primary" href="#zaina" data-open-zaina>${icons.chat}Say hello to Zaina</a><a class="btn btn-ghost" href="#demo">See her at work</a></div>
-    </div>
-  </div>
-</section>`;
-}
-
-// ── Hospitality ──────────────────────────────────────────────────────────
-
-export function renderHospitality(icons: Icons): string {
-  const features: Array<[string, string, string]> = [
-    [icons.calendar, "Real availability for the guest's dates", "She checks your own bookings and the calendars you connect (any calendar with an iCal link) before she says a room is free."],
-    [icons.chart, "Prices the stay from your rates", "Nightly rates, seasons, weekends, extra guests and fees: the total comes from your own rules, to the shilling."],
-    [icons.inbox, "Holds the room and sends your payment link", "She holds the room and sends your guest your own M-Pesa or card payment link. The money goes straight to you: Zaina never collects or holds it."],
-    [icons.spark, "Never a dead end when you're full", "Sold out on their dates? She offers the nearest room or dates you actually have, so the guest books with you anyway."],
-    [icons.doc, "Answers the questions that fill your inbox", "Check-in time, parking, breakfast, pets, directions: answered from your information, every time, in English or Swahili."],
-    [icons.people, "Hands over for the personal touch", "Weddings, groups and special requests go to your team with the whole chat, and your team can take over any conversation."],
-  ];
-  return `<section class="band" id="hospitality" aria-labelledby="hospitality-title">
-  <div class="wrap">
-    <div class="section-head">
-      <p class="eyebrow">For hotels, lodges, villas and stays</p>
-      <h2 id="hospitality-title">Turn every guest enquiry into a confirmed booking</h2>
-      <p>Guests message several places at once and book with the one that answers first and answers well. Zaina is your guest experience host, awake every night, who gets the stay booked and paid for while your team is off the clock.</p>
-    </div>
-    <div class="grid three">
-      ${features.map(([icon, title, text]) => `<article class="card"><div class="icon">${icon}</div><h3>${esc(title)}</h3><p>${esc(text)}</p></article>`).join("\n      ")}
-    </div>
-    <div class="cta-row">
-      <a class="btn btn-primary" href="#demo" data-industry-pick="hotel">See a hotel booking, step by step</a>
-      <a class="btn btn-ghost" href="/start?service=zaina_full">Get Zaina for my property</a>
-    </div>
-    <p class="fine">Prices, rooms and names in the demonstration are examples. Availability, totals and bookings come with the Full Booking &amp; Quote Engine.</p>
-  </div>
-</section>`;
-}
-
 // ── What each coin buys ──────────────────────────────────────────────────
 
 type Cell = true | false | string;
@@ -143,14 +85,7 @@ const VALUE_ROWS: Array<{ feature: string; gain: string; starter: Cell; full: Ce
 
 export function renderValueTable(plans: { starter: { monthlyMinor: number; setupMinor: number }; full: { monthlyMinor: number; setupMinor: number } }): string {
   const mark = (cell: Cell) => cell === true ? '<span class="tick" role="img" aria-label="Included">✓</span>' : cell === false ? '<span class="dash" role="img" aria-label="Not included">–</span>' : `<span class="amount-cell">${esc(cell)}</span>`;
-  return `<section class="band alt" id="value" aria-labelledby="value-title">
-  <div class="wrap">
-    <div class="section-head">
-      <p class="eyebrow">What you get for your money</p>
-      <h2 id="value-title">Every feature has a job: here is what it does for you</h2>
-      <p>No filler. Each line is something Zaina does that either wins you a customer, saves your team's time or protects your reputation. Starter answers and captures. Full goes on to close the sale.</p>
-    </div>
-    <details class="value-more">
+  return `<details class="value-more">
     <summary><span>Compare every feature, plan by plan</span><small>${VALUE_ROWS.length + 1} lines, Starter beside Full</small></summary>
     <div class="table-scroll">
       <table class="compare value-table">
@@ -163,10 +98,7 @@ export function renderValueTable(plans: { starter: { monthlyMinor: number; setup
         </tbody>
       </table>
     </div>
-    </details>
-    <div class="cta-row"><a class="btn btn-primary" href="#worth">Work out what she's worth to you</a><a class="btn btn-ghost" href="#pricing">See the plans</a></div>
-  </div>
-</section>`;
+    </details>`;
 }
 
 // ── What she could be worth to you ───────────────────────────────────────
@@ -285,23 +217,6 @@ export const HOME_CSS = String.raw`
 .picker-chip:hover { border-color: var(--accent); background: var(--accent-soft); transform: translateY(-1px); color: var(--ink); }
 .picker-chip.on { background: var(--ink); color: var(--bg); border-color: var(--ink); }
 
-/* ── Meet Zaina ───────────────────────────────────────────────────── */
-.meet { display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); gap: clamp(28px, 5vw, 72px); align-items: center; }
-@media (max-width: 860px) { .meet { grid-template-columns: minmax(0, 1fr); } }
-.meet-portrait { position: relative; justify-self: center; width: min(100%, 360px); aspect-ratio: 1; }
-.meet-ring { width: 100%; height: 100%; border-radius: 50%; padding: 10px; background: conic-gradient(from 200deg, var(--brand), #34d399, var(--cyan), var(--brand)); box-shadow: 0 24px 60px -24px rgba(5, 150, 105, .35); }
-.meet-ring img { width: 100%; height: 100%; display: block; border-radius: 50%; border: 6px solid var(--surface); background: var(--surface); }
-.meet-tag { position: absolute; display: inline-flex; align-items: center; gap: 8px; padding: 9px 14px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 0.86rem; font-weight: 650; animation: zaina-breathe 6s ease-in-out infinite; }
-.meet-tag svg { width: 18px; height: 18px; color: var(--accent); flex: none; }
-.meet-tag-a { left: -4%; top: 12%; }
-.meet-tag-b { right: -4%; bottom: 12%; animation-delay: 1.5s; }
-@media (max-width: 480px) { .meet-tag-a { left: 0; } .meet-tag-b { right: 0; } }
-.trait-list { list-style: none; margin: 24px 0 0; padding: 0; display: grid; gap: 16px; }
-.trait-list li { display: grid; grid-template-columns: 42px minmax(0, 1fr); gap: 14px; align-items: start; }
-.trait-list .icon { width: 42px; height: 42px; border-radius: 12px; background: var(--accent-soft); color: var(--brand); display: grid; place-items: center; }
-.trait-list .icon svg { width: 22px; height: 22px; }
-.trait-list h3 { font-size: 1.05rem; margin-bottom: 2px; }
-.trait-list p { color: var(--muted); font-size: 0.97rem; }
 
 /* ── Three-column grid, value table, calculator ───────────────────── */
 .grid.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -606,7 +521,7 @@ export function renderReach(): string {
 }
 
 /** Questions asked often, answered exactly as Zaina answers them; anything else, ask her. */
-export function renderFaq(): string {
+export function renderFaq(guides = ""): string {
   return `<section class="band alt" id="faq" aria-labelledby="faq-title">
   <div class="wrap faq-grid">
     <div class="section-head">
@@ -614,6 +529,7 @@ export function renderFaq(): string {
       <h2 id="faq-title">Asked often, answered plainly</h2>
       <p>The same answers Zaina gives. Anything else, ask her: she's on this page now.</p>
       <div class="cta-row"><a class="btn btn-primary" href="#faq" data-open-zaina>Ask Zaina</a><a class="btn btn-ghost" href="${esc(whatsappLink("Hello Bila Matata, I have a question."))}" rel="noopener">WhatsApp us</a></div>
+      ${guides}
     </div>
     <div class="faq-list">
       ${homeFaq().map((entry) => `<details class="faq-item"><summary>${esc(entry.question)}</summary><p>${esc(entry.answer)}</p></details>`).join("\n      ")}

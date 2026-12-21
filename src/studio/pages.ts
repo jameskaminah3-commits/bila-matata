@@ -12,7 +12,7 @@ import type { FeaturedBusiness } from "./featured.ts";
 import { articlesByDate, longDate, readMinutes } from "./blog/articles.ts";
 import { SITE_ASSETS_VERSION } from "./site-css.ts";
 import { SITE_FONTS } from "./site-fonts.ts";
-import { breakEvenBookings, CALC_PRESETS, homeFaq, renderCalculator, renderFaq, renderHeroCard, renderHospitality, renderIndustryPicker, renderMeetZaina, renderReach, renderStickyCta, renderValueTable, renderWork } from "./home-sections.ts";
+import { breakEvenBookings, CALC_PRESETS, homeFaq, renderCalculator, renderFaq, renderHeroCard, renderIndustryPicker, renderReach, renderStickyCta, renderValueTable, renderWork } from "./home-sections.ts";
 import { STUDIO_SERVICES, type StudioServiceId } from "./services.ts";
 
 export const esc = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (char) => (
@@ -223,10 +223,6 @@ ${renderReach()}
 
 ${renderDemo()}
 
-${renderMeetZaina(ICONS)}
-
-${renderHospitality(ICONS)}
-
 <section class="band alt" id="zaina" aria-labelledby="zaina-title">
   <div class="wrap">
     <div class="section-head">
@@ -237,20 +233,10 @@ ${renderHospitality(ICONS)}
     <div class="grid two">
       ${OUTCOMES.map((item) => `<article class="card"><div class="icon">${item.icon}</div><h3>${esc(item.title)}</h3><p>${esc(item.text)}</p></article>`).join("\n      ")}
     </div>
-    <div class="cta-row">
-      <a class="btn btn-primary" href="#zaina" data-open-zaina>${ICONS.chat}Chat with Zaina now</a>
-      <a class="btn btn-ghost" href="#pricing">See pricing</a>
-    </div>
-  </div>
-</section>
-
-<section class="band" id="compare" aria-labelledby="compare-title">
-  <div class="wrap">
-    <div class="section-head">
-      <p class="eyebrow">Why Zaina</p>
-      <h2 id="compare-title">Not just another chatbot: Zaina actually closes bookings</h2>
-      <p>Auto-responders and generic chatbots leave customers waiting for someone to check availability and work out the price. Zaina is a sales engine wired into your own rates, calendar and checkout, so she answers, quotes and books on the spot.</p>
-    </div>
+    <details class="value-more compare-more">
+    <summary><span>Not just another chatbot: Zaina actually closes bookings</span><small>Need by need, beside basic bots</small></summary>
+    <div class="compare-body">
+    <p>Auto-responders and generic chatbots leave customers waiting for someone to check availability and work out the price. Zaina is a sales engine wired into your own rates, calendar and checkout, so she answers, quotes and books on the spot.</p>
     <div class="table-scroll">
       <table class="compare">
         <thead><tr><th scope="col">What your customers need</th><th scope="col">Basic auto-responders &amp; generic bots</th><th scope="col" class="us">Zaina AI, built for revenue</th></tr></thead>
@@ -260,10 +246,15 @@ ${renderHospitality(ICONS)}
       </table>
     </div>
     <p class="fine">Live availability, exact booking totals, booking and checkout come with the Full Booking &amp; Quote Engine. The Starter plan answers from your catalogue and price list and hands every lead to your team. <a href="#pricing">Compare the plans</a>.</p>
+    </div>
+    </details>
+    <p class="fine honest">Zaina is a digital team member, and she says so honestly if a customer sincerely asks. She never pretends to be a person.</p>
+    <div class="cta-row">
+      <a class="btn btn-primary" href="#zaina" data-open-zaina>${ICONS.chat}Chat with Zaina now</a>
+      <a class="btn btn-ghost" href="#pricing">See pricing</a>
+    </div>
   </div>
 </section>
-
-${renderValueTable({ starter: PLANS[0], full: PLANS[1] })}
 
 ${renderCalculator({ starter: PLANS[0].monthlyMinor, full: PLANS[1].monthlyMinor })}
 
@@ -282,17 +273,20 @@ ${renderCalculator({ starter: PLANS[0].monthlyMinor, full: PLANS[1].monthlyMinor
         <p class="setup">+ ${esc(formatMoney(plan.setupMinor, "KES"))} one-off set-up</p>
         <p class="breakeven" data-breakeven="${plan.monthlyMinor}">Covered by just <strong>${breakEvenBookings(plan.monthlyMinor, CALC_PRESETS.hotel.valueKes)} booking${breakEvenBookings(plan.monthlyMinor, CALC_PRESETS.hotel.valueKes) === 1 ? "" : "s"}</strong> worth <span data-breakeven-value>${esc(formatMoney(CALC_PRESETS.hotel.valueKes * 100, "KES"))}</span>. <a href="#worth">Use your own numbers</a></p>
         <p class="for">${esc(plan.for)}</p>
-        <ul>${plan.features.map((feature) => `<li>${esc(feature)}</li>`).join("")}</ul>
+        ${plan.features.length > 7
+          ? `<ul>${plan.features.slice(0, 6).map((feature) => `<li>${esc(feature)}</li>`).join("")}</ul><details class="more"><summary>${plan.features.length - 6} more features</summary><ul>${plan.features.slice(6).map((feature) => `<li>${esc(feature)}</li>`).join("")}</ul></details>`
+          : `<ul>${plan.features.map((feature) => `<li>${esc(feature)}</li>`).join("")}</ul>`}
         <a class="btn ${plan.featured ? "btn-primary" : "btn-ghost"}" href="/start?service=${plan.featured ? "zaina_full" : "zaina_starter"}">Get ${esc(plan.name.split(" ")[0])} for my business</a>
         <a class="plan-alt" href="${esc(whatsappLink(`${ZAINA_MESSAGE} I'm interested in the ${plan.name} plan.`))}" rel="noopener">or ask on WhatsApp</a>
       </article>`).join("\n      ")}
     </div>
+    ${renderValueTable({ starter: PLANS[0], full: PLANS[1] })}
     <article class="plan-extra plan-menu" aria-labelledby="menu-plan-title">
       <div>
         <span class="tag">Restaurants, bars and hotels</span>
         <h3 id="menu-plan-title">Just the menu, for now? The Menu plan</h3>
         <p>Not a file your guests pinch and zoom, and not a template with your name typed on it. A menu that opens in a moment on any phone, set in your own logo, colours and lettering, so it feels like your place before the first plate arrives.</p>
-        <p class="plan-menu-why">What it does for your business</p>
+        <details class="more"><summary>What it does for your business</summary>
         <ul>
           <li><strong>Sells, not just shows.</strong> Today's special and tonight's event sit at the top, where every guest looks first.</li>
           <li><strong>One change, everywhere at once.</strong> A new price or a dish that's finished is live in seconds, and the code on the table never changes, so nothing is reprinted.</li>
@@ -301,6 +295,7 @@ ${renderCalculator({ starter: PLANS[0].monthlyMinor, full: PLANS[1].monthlyMinor
           <li><strong>Done for you.</strong> Send a photo of your menu as it is; we set it in your brand and send your QR code and table cards ready to print.</li>
           <li><strong>Ready to grow.</strong> Move up to Starter and Zaina answers guests on the same page, from the same printed code.</li>
         </ul>
+        </details>
         <p class="plan-menu-note">No chat on this plan. For ${esc(formatMoney(PLANS[0].monthlyMinor - MENU_PLAN.monthlyMinor, "KES"))} more a month, Starter adds Zaina: she answers your guests day and night, recommends from your menu and hands every lead to your team.</p>
       </div>
       <div class="plan-extra-cta">
@@ -315,12 +310,14 @@ ${renderCalculator({ starter: PLANS[0].monthlyMinor, full: PLANS[1].monthlyMinor
         <span class="tag">Already have your own system?</span>
         <h3 id="system-title">Zaina inside your own shop or booking system</h3>
         <p>If you already sell online or take bookings in a system of your own, Zaina connects to it, so every answer is live and nothing is typed twice.</p>
+        <details class="more"><summary>What connecting gives you</summary>
         <ul>
           <li>Prices, stock and free dates come straight from your system</li>
           <li>"Where's my order?" answered privately, only to the customer it belongs to</li>
           <li>Ready to buy? Customers go to your own checkout, and the money goes to you</li>
           <li>New leads and bookings arrive in your system as they happen</li>
         </ul>
+        </details>
       </div>
       <div class="plan-extra-cta">
         <p class="price">Quoted for your system</p>
@@ -336,6 +333,14 @@ ${renderCalculator({ starter: PLANS[0].monthlyMinor, full: PLANS[1].monthlyMinor
     </div>
   </div>
 </section>
+
+${renderFaq(`<div class="guides">
+        <p class="guides-head"><span>Guides for owners</span><a href="/blog">All articles</a></p>
+        ${articlesByDate().slice(0, 3).map((article) => `<article class="post-card post-mini">
+          <p class="post-meta"><span class="post-tag">${esc(article.category)}</span><span>${readMinutes(article)} min read</span></p>
+          <h3><a href="/blog/${esc(article.slug)}">${esc(article.title)}</a></h3>
+        </article>`).join("\n        ")}
+      </div>`)}
 
 <section class="band" id="services" aria-labelledby="services-title">
   <div class="wrap">
@@ -364,28 +369,6 @@ ${renderWork(page.featured)}
       <li><h3>Pay the deposit to start</h3><p>50% to begin project work, paid securely by M-Pesa or card on our <a href="/pay">payment page</a>.</p></li>
       <li><h3>Review and go live</h3><p>You review the work, we make the agreed changes, and the balance is due on delivery.</p></li>
     </ol>
-  </div>
-</section>
-
-${renderFaq()}
-
-<section class="band" id="blog" aria-labelledby="blog-title">
-  <div class="wrap">
-    <div class="section-head section-head-row">
-      <div>
-        <p class="eyebrow">From the blog</p>
-        <h2 id="blog-title">Guides for growing your business</h2>
-      </div>
-      <a class="btn btn-ghost" href="/blog">All articles</a>
-    </div>
-    <div class="post-grid">
-      ${articlesByDate().slice(0, 3).map((article) => `<article class="post-card">
-        <p class="post-meta"><span class="post-tag">${esc(article.category)}</span><span>${readMinutes(article)} min read</span></p>
-        <h3><a href="/blog/${esc(article.slug)}">${esc(article.title)}</a></h3>
-        <p>${esc(article.description)}</p>
-        <p class="post-date">${esc(longDate(article.published))}</p>
-      </article>`).join("\n      ")}
-    </div>
   </div>
 </section>
 

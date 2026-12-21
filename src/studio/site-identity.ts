@@ -131,5 +131,79 @@ main { counter-reset: chapter; }
 .hero-card { background: linear-gradient(165deg, var(--sun-soft), var(--surface) 44%); box-shadow: 0 0 0 1px var(--line), 0 40px 80px -42px rgba(20, 33, 27, 0.45); }
 .hero-card::before { background: none; }
 
+/* The honest line under the engine's outcomes. */
+#zaina .fine.honest { margin-top: 26px; max-width: 46em; color: var(--stage-muted); }
+
+/* The newest guides, beside the questions: three short links, not a section of their own. */
+.guides { margin-top: 36px; padding-top: 22px; border-top: 1px solid var(--line); display: grid; gap: 4px; }
+.guides-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink); margin-bottom: 6px; }
+.guides-head a { letter-spacing: 0; text-transform: none; font-weight: 600; font-size: 0.92rem; }
+.post-card.post-mini, .band.alt .post-card.post-mini { background: none; border: 0; border-radius: 0; box-shadow: none; padding: 12px 0; gap: 4px; border-bottom: 1px solid var(--line); transform: none; }
+.post-card.post-mini:last-child { border-bottom: 0; }
+.post-card.post-mini h3 { font-size: 1.06rem; font-weight: 600; line-height: 1.3; }
+.post-card.post-mini h3 a:hover { color: var(--accent); }
+.post-card.post-mini .post-meta { font-size: 0.78rem; }
+@media (hover: hover) { .post-card.post-mini:hover { box-shadow: none; border-color: var(--line); } }
+
+/* The plan-by-plan table opens inside Pricing, between the plans and the Menu plan. */
+#pricing .value-more { margin-top: 18px; }
+
+/* The comparison on a phone: each need as a small card, the basic bot then Zaina, no sideways scrolling. */
+@media (max-width: 640px) {
+  #zaina .compare-more .compare-body { padding: 0 14px 16px; }
+  #zaina .compare-more .table-scroll { overflow: visible; border: 0; background: none; box-shadow: none; }
+  #zaina .compare-more table.compare { min-width: 0; }
+  #zaina .compare-more .compare thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  #zaina .compare-more .compare tbody, #zaina .compare-more .compare tr, #zaina .compare-more .compare th, #zaina .compare-more .compare td { display: block; width: auto; }
+  #zaina .compare-more .compare tr { margin-bottom: 12px; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--surface); }
+  #zaina .compare-more .compare tbody th { padding: 14px 16px 6px; border: 0; font-family: var(--display); font-size: 1.08rem; color: var(--ink); }
+  #zaina .compare-more .compare td { border: 0; padding: 6px 16px 12px; }
+  #zaina .compare-more .compare td::before { display: block; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; margin-bottom: 2px; }
+  #zaina .compare-more .compare td.them::before { content: "Basic bots"; color: var(--muted); }
+  #zaina .compare-more .compare td.us { padding-top: 12px; padding-bottom: 14px; }
+  #zaina .compare-more .compare td.us::before { content: "Zaina"; color: var(--accent); }
+}
+
+/* Our work: four compact tiles in a row on a wide screen. */
+@media (min-width: 1100px) {
+  .grid.two.work-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; }
+  .work-grid .work-stage { aspect-ratio: 4 / 3; }
+}
+
+/* A phone sees the whole hero sooner: a smaller portrait on the example card. */
+@media (max-width: 640px) {
+  .hero-face { width: 128px; height: 128px; }
+}
+
+/* The comparison, folded under the outcomes on the green band: a paper panel that opens in place. */
+#zaina .compare-more { margin-top: 34px; background: var(--bg); border-color: transparent; color: var(--body); }
+#zaina .compare-more > summary span { color: var(--ink); }
+#zaina .compare-more .compare-body { padding: 0 22px 22px; }
+#zaina .compare-more .compare-body > p:first-child { color: var(--muted); max-width: 46em; }
+#zaina .compare-more .table-scroll { margin-top: 20px; }
+#zaina .compare-more .fine a { color: var(--accent); }
+#zaina .compare-more h3, #zaina .compare-more th { color: var(--ink); }
+
+/* "All 12 features": the rest of a list, a tap away. */
+details.more { margin-top: 10px; }
+details.more > summary { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; list-style: none; font-weight: 650; font-size: 0.95rem; color: var(--accent); padding: 6px 0; }
+details.more > summary::-webkit-details-marker { display: none; }
+details.more > summary::after { content: ""; width: 7px; height: 7px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: translateY(-2px) rotate(45deg); transition: transform 0.2s ease; }
+details.more[open] > summary::after { transform: translateY(2px) rotate(-135deg); }
+details.more > ul { margin-top: 8px; }
+.plan > ul:has(+ details.more) { flex: none; margin-bottom: 0; }
+.plan details.more { flex: 1; margin-bottom: 24px; }
+.plan details.more > ul { flex: none; margin: 8px 0 0; }
+
+/* Our work on a phone: each site as a compact row, its logo tile beside the words. */
+@media (max-width: 640px) {
+  .card.work { display: grid; grid-template-columns: 104px minmax(0, 1fr); align-items: stretch; }
+  .card.work .work-stage { aspect-ratio: auto; min-height: 100%; border-bottom: 0; border-right: 1px solid var(--line); }
+  .card.work .work-live, .card.work .work-open { display: none; }
+  .card.work .work-logo { max-width: 76%; max-height: 64px; }
+  .card.work .work-body { padding: 14px 16px; }
+  .card.work .work-body > p:not(.work-tag) { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.93rem; }
+}
+
 @media (prefers-reduced-motion: reduce) { .hero h1 em { animation: none; } }
 `;
