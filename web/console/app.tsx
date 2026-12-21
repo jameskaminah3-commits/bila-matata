@@ -31,7 +31,7 @@ import { ResendLink, SignUp, type SignupConfig } from "./pages/signup.tsx";
 import { SetupPage } from "./pages/setup.tsx";
 import { alertsSupported, currentSubscription, keepAlertsWorking, turnAlertsOff, turnAlertsOn } from "./push.ts";
 import { atLeast, booksOfType, type Me, type OfferView, type Role } from "./types.ts";
-import { Button, Field, Icon, Message, Modal, Toggle, useAction, useEvery, useLoad } from "./ui.tsx";
+import { Button, Field, Icon, Message, Modal, Toggle, useAction, useEvery, useLoad, BrandMark } from "./ui.tsx";
 
 type Route = { businessId: string | null; page: string; id: string | null; sub?: string | null };
 
@@ -223,7 +223,7 @@ function SignIn(props: { onSignedIn: () => void; notice: { email: string; text: 
           else if (signedIn) props.onSignedIn();
         }}
       >
-        <div className="brand-mark" aria-hidden="true">{ADMIN ? "B" : "Z"}</div>
+        <BrandMark admin={ADMIN} />
         <h1>{ADMIN ? "Bila Matata team" : "Sign in to Zaina"}</h1>
         <p className="muted">{ADMIN ? "The studio's dashboard: clients, plans, reviews and support." : "Your business's chats, knowledge and reports."}</p>
         {notice && !action.message ? <Message message={notice} /> : null}
@@ -274,7 +274,7 @@ function SignInCode(props: { email: string; challenge: string; sentTo: string; o
           })) props.onSignedIn();
         }}
       >
-        <div className="brand-mark" aria-hidden="true">{ADMIN ? "B" : "Z"}</div>
+        <BrandMark admin={ADMIN} />
         <h1>Check your email</h1>
         <p className="muted">We sent a 6-digit code to <strong>{props.sentTo}</strong>. It works for 10 minutes.</p>
         <Field label="Code">
@@ -468,7 +468,7 @@ function Console(props: { me: Me; route: Route; reloadMe: () => Promise<void> })
   return (
     <div className="shell">
       <header className="topbar">
-        <div className="brand"><span className="brand-mark small" aria-hidden="true">Z</span><span>Zaina</span></div>
+        <div className="brand"><BrandMark small /><span>Zaina</span></div>
         {businesses.length > 0 ? (
           <label className="business-switch">
             <span className="visually-hidden">Business</span>

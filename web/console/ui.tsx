@@ -115,13 +115,22 @@ export function ErrorLine(props: { error: string | null }) {
   return props.error ? <p className="message error" role="alert">{props.error}</p> : null;
 }
 
-export function Empty(props: { title: string; children?: ReactNode }) {
+export function Empty(props: { title: string; icon?: string; children?: ReactNode; actions?: ReactNode }) {
   return (
     <div className="empty">
+      {props.icon ? <span className="empty-icon" aria-hidden="true"><Icon name={props.icon} size={22} /></span> : null}
       <p className="empty-title">{props.title}</p>
       {props.children ? <div className="empty-body">{props.children}</div> : null}
+      {props.actions ? <div className="empty-actions">{props.actions}</div> : null}
     </div>
   );
+}
+
+/** The mark at the top of the dashboard and its sign-in pages: Zaina's face for businesses, the studio's B for its own admin. */
+export function BrandMark(props: { admin?: boolean; small?: boolean }) {
+  if (props.admin) return <div className={`brand-mark${props.small ? " small" : ""}`} aria-hidden="true">B</div>;
+  const size = props.small ? 30 : 56;
+  return <img className={`brand-face${props.small ? " small" : ""}`} src="/site/zaina.svg" alt="" width={size} height={size} />;
 }
 
 export function Toggle(props: { checked: boolean; onChange: (value: boolean) => void; label: string; disabled?: boolean }) {

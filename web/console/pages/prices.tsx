@@ -43,8 +43,8 @@ export function PricesPage(props: { businessId: string; role: Role; businessType
       <div className="page-head">
         <h1>Catalogue &amp; prices</h1>
         <p className="muted">
-          {props.menuOnly
-            ? "Your menu, exactly as guests see it on your page: sections, dishes, prices and photos. A change here is live at once."
+          {props.menuOnly || props.kind === "restaurant"
+            ? "Your menu, exactly as guests see it on your page: sections, dishes, prices and photos. Zaina quotes it exactly, and a change here is live at once."
             : <>What you sell and charge for {booked ? `that isn't ${booked} booked here: extras, transfers, meals, products` : "that customers ask about: your products, services and packages"}.
               {" "}Zaina quotes these exactly, says what's out of stock, and never takes a price from your documents.</>}
         </p>
@@ -64,7 +64,7 @@ export function PricesPage(props: { businessId: string; role: Role; businessType
       <ErrorLine error={list.error} />
       <Message message={action.message} />
       {list.data && items.length === 0 ? (
-        <Empty title="Nothing here yet">
+        <Empty icon="tag" title="Nothing here yet">
           <p>Add what you sell with a photo and a price, or take a photo of your price board or menu and Zaina reads it for you. Until then, Zaina says she isn't sure of a price and offers the team.</p>
         </Empty>
       ) : null}

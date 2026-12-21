@@ -1067,3 +1067,69 @@ a.card.customer-row:hover { border-color: var(--brand); }
 @media (prefers-reduced-motion: reduce) { .menu-ai-working { animation: none; color: var(--ai-gold); background: none; } }
 
 .allowance-presets { flex-wrap: wrap; }
+
+/* ── Premium finish (December 2026): depth, motion and brand moments, light and dark ── */
+:root { --shadow-card: 0 1px 2px rgba(16, 24, 40, 0.04), 0 8px 24px -14px rgba(16, 24, 40, 0.22); --ease: cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-color-scheme: dark) { :root { --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 28px -16px rgba(0, 0, 0, 0.6); } }
+
+/* The mark: Zaina's face, in a soft ring. */
+.brand-face { width: 56px; height: 56px; border-radius: 50%; border: 2px solid var(--brand-soft); background: var(--surface-2); box-shadow: 0 6px 18px -10px rgba(15, 118, 110, 0.55); display: block; }
+.brand-face.small { width: 30px; height: 30px; border-width: 1.5px; box-shadow: none; }
+.brand { letter-spacing: -0.01em; }
+
+/* Sign-in: a calm branded ground, the card lifted off it. */
+.signin { background:
+  radial-gradient(900px 520px at 8% -8%, color-mix(in srgb, var(--brand) 16%, transparent), transparent 62%),
+  radial-gradient(760px 460px at 104% 108%, color-mix(in srgb, var(--brand) 11%, transparent), transparent 60%),
+  var(--page); }
+.signin-card { border-radius: 20px; padding: 32px; gap: 16px; box-shadow: 0 30px 70px -36px rgba(16, 24, 40, 0.45), 0 2px 6px rgba(16, 24, 40, 0.06); animation: lift-in 0.45s var(--ease) both; }
+.signin-card h1 { letter-spacing: -0.02em; }
+@keyframes lift-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* The top bar, frosted over the page as it scrolls. */
+.topbar { background: color-mix(in srgb, var(--surface) 86%, transparent); backdrop-filter: saturate(1.5) blur(10px); -webkit-backdrop-filter: saturate(1.5) blur(10px); }
+
+/* Navigation: where you are, at a glance. */
+.sidenav a { position: relative; transition: background-color 0.15s, color 0.15s; }
+.sidenav a.active { font-weight: 650; }
+.sidenav a.active::before { content: ""; position: absolute; left: -8px; top: 8px; bottom: 8px; width: 3px; border-radius: 3px; background: var(--brand); }
+.sidenav a svg { transition: transform 0.2s var(--ease); }
+.sidenav a:hover svg { transform: translateX(1px); }
+
+/* Headings with a little more presence; long descriptions kept readable. */
+.page-head h1 { font-size: clamp(22px, 2.3vw, 27px); letter-spacing: -0.02em; line-height: 1.2; }
+.page-head > p { max-width: 72ch; }
+
+/* Cards with depth, not borders alone. */
+.card { border-radius: 14px; box-shadow: var(--shadow-card); }
+
+/* Buttons that answer the touch. */
+.button { transition: background-color 0.15s, border-color 0.15s, box-shadow 0.15s, transform 0.08s, filter 0.15s; }
+.button.primary { box-shadow: 0 1px 2px rgba(15, 118, 110, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.14); }
+.button.primary:hover:not(:disabled) { filter: none; background: color-mix(in srgb, var(--brand) 86%, #000); border-color: color-mix(in srgb, var(--brand) 86%, #000); }
+.button:not(.primary):not(.ghost):hover:not(:disabled) { filter: none; border-color: var(--text-2); }
+.button.ghost:hover:not(:disabled) { filter: none; background: var(--surface-2); color: var(--text); }
+.button:active:not(:disabled) { transform: translateY(1px); }
+.button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, .sidenav a:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Empty states: an icon, the point, and what to do next. */
+.empty { padding: 40px 16px 36px; gap: 8px; justify-items: center; }
+.empty-icon { width: 52px; height: 52px; border-radius: 50%; display: grid; place-items: center; background: var(--brand-soft); color: var(--brand); box-shadow: 0 0 0 8px color-mix(in srgb, var(--brand-soft) 45%, transparent); margin-bottom: 6px; }
+.empty-title { font-size: 16px; color: var(--text); }
+.empty-body { max-width: 46ch; }
+.empty-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 6px; }
+
+/* Tables: quiet headers, a row that lights under the pointer. */
+.table th { text-transform: uppercase; letter-spacing: 0.05em; font-size: 11.5px; }
+.table tbody tr { transition: background-color 0.12s; }
+.table tbody tr:hover td { background: color-mix(in srgb, var(--surface-2) 60%, transparent); }
+
+/* Suggestions you tap: pills, not plain text. */
+.help-starters .button { border: 1px solid var(--line-strong); border-radius: 999px; background: var(--surface); color: var(--text); font-weight: 550; padding: 7px 14px; }
+.help-starters .button:hover:not(:disabled) { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
+.ask-zaina .bubble.zaina { box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06); }
+
+@media (prefers-reduced-motion: reduce) {
+  .signin-card { animation: none; }
+  .button, .sidenav a, .sidenav a svg, .table tbody tr { transition: none; }
+}

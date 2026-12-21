@@ -6,7 +6,7 @@
 
 import { useState } from "react";
 import { api } from "../api.ts";
-import { Button, Field, Message, useAction } from "../ui.tsx";
+import { Button, Field, Message, useAction, BrandMark } from "../ui.tsx";
 
 export type SignupConfig = { open: boolean; business_types: Array<{ type: string; label: string }>; terms_url?: string | null; privacy_url?: string | null; password_reset?: boolean; google_sign_in?: boolean };
 
@@ -19,7 +19,7 @@ export function SignUp(props: { config: SignupConfig; onBack: () => void }) {
     return (
       <main className="signin">
         <div className="signin-card">
-          <div className="brand-mark" aria-hidden="true">Z</div>
+          <BrandMark />
           <h1>Check your email</h1>
           <p>{sent}</p>
           <p className="muted small">Open the link in the email we sent to <strong>{form.email}</strong>, then sign in. Nothing there? Check your spam folder.</p>
@@ -46,7 +46,7 @@ export function SignUp(props: { config: SignupConfig; onBack: () => void }) {
           if (done) setSent(reply);
         }}
       >
-        <div className="brand-mark" aria-hidden="true">Z</div>
+        <BrandMark />
         <h1>Put Zaina to work for your business</h1>
         <p className="muted">Zaina answers your customers on your website and WhatsApp, and takes bookings. Set it up yourself, then go live when you're ready.</p>
         <Field label="Your name"><input autoComplete="name" required maxLength={120} value={form.name} onChange={(event) => set("name", event.target.value)} /></Field>

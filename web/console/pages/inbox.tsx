@@ -44,8 +44,17 @@ export function InboxPage(props: { businessId: string; role: Role; me: Me; chatI
         <Tabs tabs={tabs} active={filter} onChange={setFilter} label="Which chats" />
         <ErrorLine error={list.error} />
         {list.data && list.data.sessions.length === 0 ? (
-          <Empty title={filter === "waiting" ? "Nobody is waiting" : "No chats here"}>
-            {filter === "waiting" ? <p>When a customer asks for a person, the chat appears here and you get an alert.</p> : null}
+          <Empty
+            icon="inbox"
+            title={filter === "waiting" ? "Nobody is waiting" : "No chats here"}
+            actions={filter === "waiting" ? (
+              <>
+                <Button small onClick={() => go({ businessId: props.businessId, page: "setup", id: null })}>Try Zaina as a customer</Button>
+                <a className="button small ghost" href={`/c/${encodeURIComponent(props.businessId)}`} target="_blank" rel="noreferrer">Open your page</a>
+              </>
+            ) : null}
+          >
+            {filter === "waiting" ? <p>Zaina is answering. When a customer asks for a person, the chat appears here and you get an alert.</p> : null}
           </Empty>
         ) : null}
         <ul className="chat-list">

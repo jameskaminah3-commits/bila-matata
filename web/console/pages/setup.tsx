@@ -45,7 +45,7 @@ export function SetupPage(props: { businessId: string; role: Role; onLive: () =>
       <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={data.steps.length} aria-valuenow={data.done} aria-label="Steps done">
         <span style={{ width: `${Math.round((data.done / data.steps.length) * 100)}%` }} />
       </div>
-      <p className="small muted">{data.done} of {data.steps.length} done{left.length ? `; ${left.length} required ${left.length === 1 ? "step" : "steps"} left` : ""}.</p>
+      <p className="small muted">{data.done} of {data.steps.length} done{left.length ? (data.status === "active" ? `; ${left.length} more ${left.length === 1 ? "step makes" : "steps make"} her answers sharper` : `; ${left.length} required ${left.length === 1 ? "step" : "steps"} left`) : ""}.</p>
       <ol className="steps-list">
         {data.steps.map((step, index) => (
           <li key={step.id} className={`step${step.done ? " done" : ""}`}>

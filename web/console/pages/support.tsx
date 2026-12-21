@@ -349,7 +349,7 @@ export function SupportPage(props: { businessId: string; role: Role; threadId: s
           {canWrite ? <Button kind="primary" onClick={() => setAsking(true)}><Icon name="plus" size={15} /> Ask a question</Button> : null}
         </div>
         {data?.threads.length ? <ThreadList threads={data.threads} side="business" onOpen={(thread) => open(thread.id)} />
-          : data ? <Empty title="No conversations yet">Ask anything: setting up, a wrong answer from Zaina, your plan. We reply here and by email.</Empty> : null}
+          : data ? <Empty icon="help" title="No conversations yet">Ask anything: setting up, a wrong answer from Zaina, your plan. We reply here and by email.</Empty> : null}
         {data ? (
           <p className="muted small">
             Urgent? WhatsApp <a href={data.contact.whatsapp_link} target="_blank" rel="noreferrer">{data.contact.whatsapp}</a>{data.contact.phone ? <>, call <a href={data.contact.phone_link}>{data.contact.phone}</a></> : null}, or email <a href={`mailto:${data.contact.email}`}>{data.contact.email}</a>. {data.contact.hours}.
