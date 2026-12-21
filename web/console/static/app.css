@@ -1133,3 +1133,23 @@ a.card.customer-row:hover { border-color: var(--brand); }
   .signin-card { animation: none; }
   .button, .sidenav a, .sidenav a svg, .table tbody tr { transition: none; }
 }
+
+/* ── Phones and touch screens (December 2026) ─────────────────────── */
+/* An iPhone zooms into any field set smaller than 16px, so on a phone every field is 16px. */
+@media (max-width: 820px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), select, textarea, .menu-ai-ask input { font-size: 16px; }
+  .sidenav a, .nav-more { font-size: 12px; min-height: 52px; justify-content: center; padding-inline: 2px; }
+  /* The top bar on a phone: the business name gets the room, so Zaina's face steps aside and the gaps tighten. */
+  .topbar { gap: 8px; padding-inline: 12px; }
+  .topbar .brand-face { display: none; }
+  .topbar select { min-width: 0; flex: 1 1 auto; max-width: 100%; }
+  .table th { font-size: 12px; }
+}
+/* Tap targets on a touch screen: 44px in the top bar, 40px for buttons inside cards and tables. */
+@media (pointer: coarse) {
+  .topbar select { min-height: 44px; }
+  .topbar .icon-button { width: 44px; height: 44px; flex: none; }
+  .topbar .avatar { width: 40px; height: 40px; }
+  .button, .button.small, .segmented button, .menu-ai-idea { min-height: 40px; }
+  .stock-toggle { min-height: 36px; }
+}

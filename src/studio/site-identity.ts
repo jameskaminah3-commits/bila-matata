@@ -78,6 +78,8 @@ main { counter-reset: chapter; }
 /* Buttons: deep forest with a soft lift; the secondary is paper with a fine edge. */
 .btn-primary { background: linear-gradient(180deg, #17795a, #0f5c45); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 1px 2px rgba(15, 92, 69, 0.3), 0 14px 28px -16px rgba(15, 92, 69, 0.7); }
 .btn-primary:hover { background: linear-gradient(180deg, #13694e, #0a4535); }
+.nav a.nav-cta { background: linear-gradient(180deg, #17795a, #0f5c45); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 10px 22px -14px rgba(15, 92, 69, 0.7); }
+.nav a.nav-cta:hover { background: linear-gradient(180deg, #13694e, #0a4535); }
 .btn-ghost, .picker-chip, .chips li, .demo-tabs button:not([aria-selected="true"]), .demo-controls button { background: var(--surface); border-color: var(--line); box-shadow: 0 1px 2px rgba(20, 33, 27, 0.04); }
 .btn-ghost:hover { background: var(--sun-soft); border-color: color-mix(in srgb, var(--sun) 45%, var(--line)); }
 .site-header { background: color-mix(in srgb, var(--bg) 78%, transparent); border-bottom-color: transparent; }
@@ -203,6 +205,36 @@ details.more > ul { margin-top: 8px; }
   .card.work .work-logo { max-width: 76%; max-height: 64px; }
   .card.work .work-body { padding: 14px 16px; }
   .card.work .work-body > p:not(.work-tag) { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 0.93rem; }
+}
+
+/* ── Phones and touch screens ─────────────────────────────────────── */
+/* The menu opens as a solid sheet with roomy rows, never see-through. */
+@media (max-width: 900px) {
+  .nav, .nav.open { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: 0 28px 48px -28px rgba(20, 33, 27, 0.5); border-bottom: 1px solid var(--line); }
+  .nav.open a:not(.btn) { min-height: 48px; display: flex; align-items: center; font-size: 1.05rem; border-radius: 12px; }
+  .nav.open a.nav-cta { justify-content: center; border-radius: 999px; margin-top: 12px; }
+  .nav.open a.nav-split { margin-left: 0; margin-top: 8px; border-top: 1px solid var(--line); border-radius: 0; }
+  .nav.open a.nav-split::before { display: none; }
+}
+/* Every tap target at least 44px tall on a touch screen. */
+@media (pointer: coarse) {
+  .hero-ask-chip, .picker-chip, .demo-tabs button, .demo-controls button, .chips li a, .install-platforms li, .calc-presets button,
+  details.more > summary, .plan-alt, .work-link, .crumbs a, .post-more, .guides-head a, .footer-cols a, .brand {
+    min-height: 44px; display: inline-flex; align-items: center;
+  }
+  .demo-modes button { min-height: 44px; }
+  .plan-alt { justify-content: center; align-self: stretch; }
+  .footer-cols ul { gap: 0; }
+}
+/* No label smaller than 12.8px on a phone. */
+@media (max-width: 760px) {
+  .reach-label, .demo-plan, .demo-side, .demo h4, .tag, .post-tag, .footer-h, .compare small, .plan-col small, .guides-head,
+  .plan .tag, .plan-extra .tag, .value-table thead .plan-col small, .card.service .from span { font-size: 0.8rem; }
+  .work-tag { font-size: 0.8rem !important; }
+  .crumbs a { padding-inline: 4px; }
+  /* The industry tabs scroll sideways: a soft fade at the edge says so. */
+  .demo-tabs { -webkit-mask-image: linear-gradient(90deg, #000 82%, transparent); mask-image: linear-gradient(90deg, #000 82%, transparent); padding-right: 40px; }
+  .sticky-cta .btn { font-size: 0.95rem; }
 }
 
 @media (prefers-reduced-motion: reduce) { .hero h1 em { animation: none; } }

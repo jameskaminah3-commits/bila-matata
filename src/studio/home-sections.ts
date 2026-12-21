@@ -181,9 +181,10 @@ export function renderCalculator(plans: { starter: number; full: number }): stri
 export const breakEvenBookings = (monthlyMinor: number, valueKes: number) => Math.max(1, Math.ceil(monthlyMinor / 100 / Math.max(1, valueKes)));
 
 export function renderStickyCta(): string {
+  // Chat already has its own button beside the bar, so the bar offers the next two steps: our WhatsApp, and getting started.
   return `<div class="sticky-cta" data-sticky-cta aria-label="Quick actions">
-  <a class="btn btn-primary" href="#zaina" data-open-zaina>Chat with Zaina</a>
-  <a class="btn btn-ghost" href="/start?service=zaina_full">Get Zaina</a>
+  <a class="btn btn-ghost" href="${esc(HOME_WHATSAPP)}" rel="noopener">WhatsApp us</a>
+  <a class="btn btn-primary" href="/start?service=zaina_full">Get Zaina</a>
 </div>`;
 }
 
