@@ -19,7 +19,7 @@ export const esc = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (
   { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char] as string
 ));
 
-const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect class="logo-bg" width="32" height="32" rx="9"/><path class="logo-fg" d="M9 9.5h14a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-6.2L12 25.3v-3.8H9A2.5 2.5 0 0 1 6.500 19v-7A2.5 2.500 0 0 1 9 9.500Z"/><path class="logo-bg" d="M11 13.250h10v1.600H11zm0 3.400h6.500v1.600H11z"/></svg>`;
+const LOGO = `<svg viewBox="0 0 32 32" aria-hidden="true"><rect class="logo-bg" width="32" height="32" rx="9"/><path class="logo-fg" d="M9 9.5h14a2.5 2.5 0 0 1 2.5 2.5v7a2.5 2.5 0 0 1-2.5 2.5h-6.2L12 25.3v-3.8H9A2.5 2.5 0 0 1 6.500 19v-7A2.5 2.500 0 0 1 9 9.500Z"/><circle class="logo-sun" cx="12.2" cy="15.5" r="1.35"/><circle class="logo-bg" cx="16" cy="15.5" r="1.35"/><circle class="logo-bg" cx="19.8" cy="15.5" r="1.35"/></svg>`;
 
 const ICONS = {
   whatsapp: `<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.600 15.100L2 22l5-1.300A10 10 0 1 0 12 2Zm0 18.200a8.200 8.200 0 0 1-4.200-1.150l-.300-.180-2.950.780.790-2.880-.200-.300A8.200 8.200 0 1 1 12 20.200Zm4.500-6.140c-.250-.120-1.460-.720-1.680-.800-.230-.080-.390-.120-.560.120-.160.250-.640.800-.780.970-.140.160-.290.180-.530.060a6.700 6.700 0 0 1-1.980-1.220 7.400 7.400 0 0 1-1.370-1.700c-.140-.250 0-.380.110-.500.110-.110.250-.290.370-.430.120-.140.160-.250.250-.410.080-.160.040-.310-.020-.430-.060-.120-.560-1.340-.760-1.840-.200-.480-.410-.420-.560-.420h-.480a.920.920 0 0 0-.660.310 2.800 2.800 0 0 0-.870 2.070c0 1.220.890 2.400 1.010 2.560.120.160 1.750 2.670 4.230 3.740.590.260 1.050.410 1.410.520.590.190 1.130.160 1.560.100.480-.070 1.460-.600 1.670-1.170.200-.580.200-1.070.140-1.170-.060-.110-.220-.170-.470-.290Z"/></svg>`,
@@ -67,6 +67,7 @@ ${options.baseUrl ? `<meta property="og:image" content="${esc(options.baseUrl)}$
 <meta name="theme-color" content="#047857">
 <link rel="icon" href="/site/favicon.svg" type="image/svg+xml">
 <link rel="preload" href="/site/font-display.woff2?v=${SITE_FONTS.display.version}" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/site/font-italic.woff2?v=${SITE_FONTS.italic.version}" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/site/font-text.woff2?v=${SITE_FONTS.text.version}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/site/site.css?v=${SITE_ASSETS_VERSION}">
 <link rel="alternate" type="application/rss+xml" title="${esc(STUDIO.name)}: articles" href="/blog/feed.xml">

@@ -10,17 +10,19 @@
 // M-Pesa); text-sized emerald is the darker #047857 so it always reads
 // (WCAG AA); cyan and amber only inside the demo and the figures. Light
 // only: the bright page is the point. Headlines, card titles, the wordmark
-// and prices in Plus Jakarta Sans; everything else in Inter, made for screens.
+// and prices in Fraunces (site-identity.ts); everything else in Inter, made for screens.
 // Both served from our own address (site-fonts.ts), so every phone and
 // computer shows the same letters.
 
 import { createHash } from "node:crypto";
 import { SITE_FONTS } from "./site-fonts.ts";
+import { IDENTITY_CSS } from "./site-identity.ts";
 import { DEMO_CSS, DEMO_JS } from "./demo.ts";
 import { HOME_CSS, HOME_JS } from "./home-sections.ts";
 
 export const SITE_CSS = String.raw`
 @font-face { font-family: "Bila Display"; src: url(/site/font-display.woff2?v=${SITE_FONTS.display.version}) format("woff2"); font-weight: 200 800; font-style: normal; font-display: swap; }
+@font-face { font-family: "Bila Italic"; src: url(/site/font-italic.woff2?v=${SITE_FONTS.italic.version}) format("woff2"); font-weight: 100 900; font-style: italic; font-display: swap; }
 @font-face { font-family: "Bila Text"; src: url(/site/font-text.woff2?v=${SITE_FONTS.text.version}) format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
 :root {
   color-scheme: light;
@@ -51,7 +53,7 @@ export const SITE_CSS = String.raw`
   --bad: #b91c1c;
   --bad-soft: #fdecec;
   --pen: rgba(16, 185, 129, 0.28);
-  --display: "Bila Display", "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --display: "Bila Display", Georgia, "Times New Roman", serif;
   --sans: "Bila Text", Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --shadow: 0 1px 2px rgba(15, 23, 42, 0.05), 0 18px 40px -24px rgba(15, 23, 42, 0.28);
   --radius: 18px;
@@ -77,7 +79,7 @@ a { color: var(--accent); text-underline-offset: 3px; text-decoration-thickness:
 a:hover { color: var(--accent-strong); text-decoration-color: currentColor; }
 ::selection { background: #a7f3d0; color: #064e3b; }
 h1, h2, h3 { line-height: 1.15; letter-spacing: -0.02em; margin: 0; text-wrap: balance; color: var(--ink); }
-/* Headlines, card titles and prices in Plus Jakarta Sans: bold, tightly set, figures that line up. */
+/* Headlines, card titles and prices in the display face (Fraunces, set in site-identity.ts), figures that line up. */
 h1, h2, h3 { font-family: var(--display); font-synthesis: none; }
 h1, h2 { font-weight: 700; letter-spacing: -0.032em; }
 h1 { font-size: clamp(2.5rem, 5.6vw, 4.2rem); line-height: 1.02; }
@@ -148,7 +150,6 @@ p { margin: 0; }
 .hero h1 { margin-top: 18px; }
 /* The promise, underlined with a soft emerald band like a highlighter stroke. */
 .hero h1 em { font-style: normal; color: var(--accent); background: linear-gradient(transparent 87%, var(--pen) 87%, var(--pen) 95%, transparent 95%); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
-/* Plus Jakarta Sans sets its full stop well clear of the letter before; at headline size that reads as a gap. */
 .hero h1 .stop { margin-left: -0.1em; }
 .lede { margin-top: 20px; font-size: clamp(1.05rem, 1.6vw, 1.22rem); color: var(--muted); max-width: 36em; }
 .cta-row { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
@@ -585,6 +586,6 @@ export const GLASS_CSS = String.raw`
 `;
 
 /** Everything the site's pages style themselves with, in one file, and its version (the address changes when it does, so a visitor never gets yesterday's look). */
-export const SITE_STYLES = SITE_CSS + DEMO_CSS + HOME_CSS + GLASS_CSS;
+export const SITE_STYLES = SITE_CSS + DEMO_CSS + HOME_CSS + GLASS_CSS + IDENTITY_CSS;
 export const SITE_SCRIPT = SITE_JS + DEMO_JS + HOME_JS;
 export const SITE_ASSETS_VERSION = createHash("sha256").update(SITE_STYLES).update(SITE_SCRIPT).digest("hex").slice(0, 12);
