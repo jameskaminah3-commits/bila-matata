@@ -29,7 +29,7 @@ import type { PlatformConfig } from "../config.ts";
 import { anyBusinessById, clearBusinessCache, everyBusiness } from "../businesses/registry.ts";
 import { inBusiness, runForBusiness } from "../db/tenant.ts";
 import { businessDay } from "../gateway/spend-cap.ts";
-import { createBusinessWithOwner, findStaffByEmail, handOverBusiness, membershipsOf, ownersOf, setBusinessStatus, reviewSignIns, setReviewSignIn } from "../db/platform-scope.ts";
+import { createBusinessWithOwner, findStaffByEmail, handOverBusiness, membershipsOf, ownersOf, setBusinessStatus, reviewSignIns, setReviewSignIn, shopBooksOn } from "../db/platform-scope.ts";
 import { businessTiers, businessTypes, workingType, type BusinessTier, type BusinessType } from "../db/schema.ts";
 import { BillingError, choosePlan, planById, setBusinessTier, setDailyTokenCap, setPlatformPayments } from "../billing/store.ts";
 import { createStudioInvoice } from "../studio/invoices.ts";
@@ -175,7 +175,7 @@ export function registerPlatformRoutes(app: Express, config: PlatformConfig): vo
   app.get("/v1/platform/overview", staff, requirePlatformAdmin, async (_req: Request, res: Response, next: NextFunction) => {
     try {
       const businesses = await everyBusiness();
-      const reviews = await reviewSignIns();
+      const [reviews, shopBooks] = await Promise.all([reviewSignIns(), shopBooksOn()]);
       const rows = await Promise.all(businesses.map((business) => runForBusiness(business.id, () => inBusiness(async (_db, client) => {
         const { rows: [row] } = await client.query<{
           tokens_today: string | null; chats_7d: number; waiting: number; turns_24h: number; failed_24h: number;
@@ -213,6 +213,7 @@ export function registerPlatformRoutes(app: Express, config: PlatformConfig): vo
           tokens_today: Number(row.tokens_today ?? 0),
           daily_token_cap: business.dailyTokenCap,
           review_sign_in: reviews.get(business.id) ?? null,
+          shop_book: shopBooks.has(business.id),
           chats_7d: row.chats_7d,
           waiting: row.waiting,
           turns_24h: row.turns_24h,

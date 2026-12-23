@@ -61,6 +61,18 @@ These are under **Settings**, then **QR code & link** (business cards under **Bu
 
 Orders and bookings appear in the dashboard as they arrive, with alerts to the team. Customers pay the business directly: by its own payment link, or by its M-Pesa till or Paybill shown on the menu, cards and posters. Zaina and Bila Matata never collect or hold a business's customer payments.
 
+## The shop book (for businesses where the studio turned it on)
+
+The shop book records the counter's day for a business with staff, such as a butchery. It appears as "Shop book" in the dashboard only once the Bila Matata team turns it on; a client who wants it asks under Help & support.
+
+- Set up (managers and owners): add what the shop holds and counts (Beef in kg), then the ways each is sold, with prices: retail, wholesale (the price can be agreed at the counter), cooked (a beef fry plate uses 0.25 kg), and services with no stock. Set the cash float left in the drawer each morning.
+- Sell (attendants): do the morning count before the first sale, then each sale is a few taps: the item, the amount (by weight, or by the money the customer asks for), and Cash, M-Pesa (with its code) or Credit (with the customer's name). Sales made without a signal wait on the phone and send themselves later, never twice.
+- Deliveries, waste and money paid out are recorded under "Stock in, waste and money out".
+- Close the day: count what's left and the cash in the drawer, float included. Once closed, only a manager can reopen it.
+- Attendants see only their own sales, not the cash or stock the book expects, so their counts are honest. A sale is cancelled with a reason, never deleted, and the owner is told.
+- Managers and owners see Today (live) and Report: sales, the cash expected against what was counted, stock that left without a sale, and profit per item and per week once each item has a cost.
+- When a day is closed, the owners and managers get the day's report as an alert.
+
 ## Plan and billing
 
 - Zaina monthly invoices: Settings, then Plan & billing.

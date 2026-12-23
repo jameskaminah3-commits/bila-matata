@@ -14,6 +14,7 @@ import { BookingsPage } from "./pages/bookings.tsx";
 import { InboxPage } from "./pages/inbox.tsx";
 import { LeadsPage } from "./pages/leads.tsx";
 import { OrdersPage } from "./pages/orders.tsx";
+import { ShopPage } from "./pages/shop.tsx";
 import { CustomersPage } from "./pages/customers.tsx";
 import { OutreachPage } from "./pages/outreach.tsx";
 import { KnowledgePage } from "./pages/knowledge.tsx";
@@ -309,9 +310,11 @@ function SignInCode(props: { email: string; challenge: string; sentTo: string; o
 // the bar at the bottom and the rest are under "More". Conversations and
 // handoffs are the Inbox (waiting, mine, with the team, callbacks, all);
 // offerings are Rooms or Services, and Prices.
-const PAGES: Array<{ id: string; label: string; icon: string; minimum: Role; only?: string[]; status?: string; needs?: "bookings" | "rooms" | "times" | "orders" }> = [
+const PAGES: Array<{ id: string; label: string; icon: string; minimum: Role; only?: string[]; status?: string; needs?: "bookings" | "rooms" | "times" | "orders" | "shop" }> = [
   // A business that signed up by itself, until it goes live (Phase 5).
   { id: "setup", label: "Set up", icon: "check", minimum: "viewer", status: "onboarding" },
+  // The counter's day (src/shop), only where Bila Matata turned it on: first, so it's in the phone's bar.
+  { id: "shop", label: "Shop book", icon: "ledger", minimum: "agent", needs: "shop" },
   { id: "inbox", label: "Inbox", icon: "inbox", minimum: "viewer" },
   // People who want the team to get back to them (not for TBM, which keeps its own).
   // Orders from the catalogue, for a business that takes them (and has no system of its own for them).
@@ -387,7 +390,13 @@ function Console(props: { me: Me; route: Route; reloadMe: () => Promise<void> })
   const books = offer.data?.books ?? booksOfType(businessType);
   const times = books.services || books.tables;
   const takesOrders = businessType !== "custom" && (offer.data?.enabled ?? []).includes("orders");
-  const shows = (needs?: "bookings" | "rooms" | "times" | "orders") => needs === "rooms" ? books.rooms : needs === "times" ? times : needs === "bookings" ? books.rooms || times : needs === "orders" ? takesOrders : true;
+  // The shop book is off for every business until Bila Matata turns it on.
+  const shopBook = useLoad(
+    () => (businessId && role && atLeast(role, "agent") ? api<{ enabled: boolean }>("GET", businessPath(businessId, "/shop/status")).catch(() => ({ enabled: false })) : Promise.resolve({ enabled: false })),
+    [businessId, role],
+  );
+  const shopOn = shopBook.data?.enabled === true;
+  const shows = (needs?: "bookings" | "rooms" | "times" | "orders" | "shop") => needs === "shop" ? shopOn : needs === "rooms" ? books.rooms : needs === "times" ? times : needs === "bookings" ? books.rooms || times : needs === "orders" ? takesOrders : true;
 
   useEffect(() => {
     if (!route.businessId && businessId && route.page !== "platform") go({ businessId, page: menuOnly ? "prices" : businessStatus === "onboarding" ? "setup" : "inbox" });
@@ -452,6 +461,7 @@ function Console(props: { me: Me; route: Route; reloadMe: () => Promise<void> })
   else if (page === "bookings" && shows("bookings")) content = <BookingsPage businessId={businessId} role={role} bookingId={route.id} books={books} />;
   else if (page === "services" && times && atLeast(role, "manager")) content = <ServicesPage businessId={businessId} role={role} kinds={[...(books.services ? (["service"] as const) : []), ...(books.tables ? (["table"] as const) : [])]} />;
   else if (page === "rooms" && books.rooms && atLeast(role, "manager")) content = <RoomsPage businessId={businessId} role={role} />;
+  else if (page === "shop" && shopOn && atLeast(role, "agent")) content = <ShopPage key={businessId} businessId={businessId} role={role} tab={route.id ?? null} />;
   else if (page === "orders" && takesOrders && atLeast(role, "agent")) content = <OrdersPage businessId={businessId} role={role} onChanged={() => void refreshCounts()} />;
   else if (page === "outreach" && businessType !== "custom" && atLeast(role, "manager")) content = <OutreachPage businessId={businessId} />;
   else if (page === "customers" && businessType !== "custom" && atLeast(role, "agent")) content = <CustomersPage businessId={businessId} role={role} customerId={route.id ?? null} />;

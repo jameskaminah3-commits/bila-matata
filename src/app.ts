@@ -28,6 +28,7 @@ import { migrate, pendingMigrations } from "./db/migrate.ts";
 import type { EngineOptions } from "./engine/agent.ts";
 import { normalizeOrigin } from "./gateway/origin.ts";
 import { KNOWLEDGE_PATH, registerKnowledgeRoutes } from "./knowledge/routes.ts";
+import { registerShopRoutes } from "./shop/routes.ts";
 import { PRICE_LIST_PATH, registerPriceListRoutes } from "./prices/routes.ts";
 import { pruneRateLimitCounters } from "./gateway/rate-limit.ts";
 import { registerGatewayRoutes } from "./gateway/routes.ts";
@@ -257,6 +258,7 @@ export function createApp(config: PlatformConfig, engine: EngineOptions, whatsap
   registerKnowledgeRoutes(app, config.sessionTokenSecret);
   registerPriceListRoutes(app, config.sessionTokenSecret, engine);
   registerClientHelpRoutes(app, config.sessionTokenSecret, engine);
+  registerShopRoutes(app, config.sessionTokenSecret);
   registerPlatformRoutes(app, config);
   registerWhatsappRoutes(app, config, whatsapp);
   registerBookingRoutes(app, config);

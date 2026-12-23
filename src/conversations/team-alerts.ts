@@ -51,7 +51,9 @@ export type AlertEvent =
   /** Something about an order from the catalogue needs the team, or is worth knowing. */
   | { kind: "order"; what: "request" | "new" | "paid" | "code" | "conflict"; orderId: string; sessionId: string | null; summary: string }
   /** The team closed a chat: the addresses that asked for transcripts get it. */
-  | { kind: "chat-closed"; sessionId: string };
+  | { kind: "chat-closed"; sessionId: string }
+  /** The shop book (src/shop): the day was closed (its takings and anything short), or a sale was cancelled. */
+  | { kind: "shop"; what: "closed" | "voided"; day: string; summary: string; urgent: boolean };
 
 type Settings = { webPush: WebPushConfig | null; alertEmail: AlertEmailConfig | null; publicBaseUrl: string | null; graphVersion: string | null };
 let settings: Settings = { webPush: null, alertEmail: null, publicBaseUrl: null, graphVersion: null };
@@ -65,7 +67,7 @@ export function pushPublicKey(): string | null {
 }
 
 type Person = { id: string; name: string; email: string; role: string; alertEmail: boolean };
-type Alert = { title: string; body: string; sessionId: string | null; urgent: boolean; bookingId?: string; leadId?: number; orderId?: string; oneTap?: boolean };
+type Alert = { title: string; body: string; sessionId: string | null; urgent: boolean; bookingId?: string; leadId?: number; orderId?: string; oneTap?: boolean; page?: string };
 
 const ORDER_ALERTS: Record<"request" | "new" | "paid" | "code" | "conflict", { title: string; urgent: boolean }> = {
   request: { title: "An order to accept", urgent: true },
@@ -112,9 +114,9 @@ function recipientAlert(event: AlertEvent, alert: Alert | null): RecipientAlert 
   return null;
 }
 
-function consoleLink(businessId: string, alert: Pick<Alert, "sessionId" | "bookingId" | "leadId" | "orderId">): string {
+function consoleLink(businessId: string, alert: Pick<Alert, "sessionId" | "bookingId" | "leadId" | "orderId" | "page">): string {
   const base = settings.publicBaseUrl ?? "";
-  const page = alert.bookingId ? `bookings/${alert.bookingId}` : alert.orderId ? `orders/${alert.orderId}` : alert.leadId ? "leads" : `inbox${alert.sessionId ? `/${alert.sessionId}` : ""}`;
+  const page = alert.page ? alert.page : alert.bookingId ? `bookings/${alert.bookingId}` : alert.orderId ? `orders/${alert.orderId}` : alert.leadId ? "leads" : `inbox${alert.sessionId ? `/${alert.sessionId}` : ""}`;
   return `${base}/app/#/b/${encodeURIComponent(businessId)}/${page}`;
 }
 
@@ -195,6 +197,13 @@ async function plan(business: Business, event: AlertEvent): Promise<{ people: Pe
           sessionId: null,
           urgent: false,
         },
+        email: true,
+      };
+    case "shop":
+      // The money side of the counter: for the people who run the business.
+      return {
+        people: people.filter(runsTheBusiness),
+        alert: { title: event.what === "closed" ? `Shop book closed for ${event.day}` : "A sale was cancelled", body: event.summary, sessionId: null, urgent: event.urgent, page: `shop/${event.what === "closed" ? "report" : "today"}` },
         email: true,
       };
     default:
@@ -282,8 +291,8 @@ async function sendEmails(businessId: string, people: Person[], alert: Alert, bu
             "",
             ...oneTapLines(businessId, alert, person),
             settings.publicBaseUrl
-              ? `${alert.bookingId ? "Open the booking" : alert.orderId ? "Open the order" : alert.leadId ? "Open your leads" : "Open the chat"}: ${consoleLink(businessId, alert)}`
-              : `Open the Zaina console to see the ${alert.bookingId ? "booking" : alert.orderId ? "order" : alert.leadId ? "lead" : "chat"}.`,
+              ? `${alert.page ? "Open the shop book" : alert.bookingId ? "Open the booking" : alert.orderId ? "Open the order" : alert.leadId ? "Open your leads" : "Open the chat"}: ${consoleLink(businessId, alert)}`
+              : `Open the Zaina console to see the ${alert.page ? "shop book" : alert.bookingId ? "booking" : alert.orderId ? "order" : alert.leadId ? "lead" : "chat"}.`,
             "",
             "You get these emails because you work on this business's chats. You can turn them off in the console (menu → Alerts).",
           ].join("\n"),
@@ -303,7 +312,7 @@ async function sendEmails(businessId: string, people: Person[], alert: Alert, bu
 export async function alertTeam(business: Business, event: AlertEvent): Promise<void> {
   // The business's own system hears about it too, if it asked (Phase 4 events).
   void sendIntegrationEvent(business, event);
-  const connectorEvent = event.kind !== "handoff-unclaimed" && event.kind !== "customer-replied" && event.kind !== "booking" && event.kind !== "order" && event.kind !== "lead" && event.kind !== "chat-closed";
+  const connectorEvent = event.kind !== "handoff-unclaimed" && event.kind !== "customer-replied" && event.kind !== "booking" && event.kind !== "order" && event.kind !== "lead" && event.kind !== "chat-closed" && event.kind !== "shop";
   await Promise.all([
     connectorEvent
       ? connectorFor(business)

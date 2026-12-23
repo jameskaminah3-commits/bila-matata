@@ -194,6 +194,7 @@ export function Modal(props: { title: string; onClose: () => void; children: Rea
 
 const PATHS: Record<string, string> = {
   inbox: "M4 13h4l2 3h4l2-3h4M4 13l2.5-7h11L20 13v6H4z",
+  ledger: "M6 3.5h11.5a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H6zM9 3.5v17M12 8h4M12 12h4M12 16h2.5",
   star: "M12 3.5l2.6 5.3 5.8.8-4.2 4.1 1 5.8L12 16.8l-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z",
   book: "M5 4h9a4 4 0 0 1 4 4v12H9a4 4 0 0 1-4-4zM5 16a4 4 0 0 1 4-4h9",
   chart: "M4 20V10M10 20V4M16 20v-7M22 20H2",

@@ -37,6 +37,7 @@ type Overview = {
     tokens_today: number;
     daily_token_cap: number | null;
     review_sign_in: { email: string; until: string } | null;
+    shop_book?: boolean;
     chats_7d: number;
     waiting: number;
     turns_24h: number;
@@ -275,6 +276,11 @@ function BusinessesTab() {
                       <Button small onClick={() => setPlanFor(business)}>Plan</Button>{" "}
                       <Button small kind="ghost" onClick={() => setAllowanceFor(business)}>Allowance</Button>{" "}
                       <Button small kind="ghost" onClick={() => setReviewFor(business)}>Review</Button>{" "}
+                      <Button small kind="ghost" busy={action.busy} title="The counter's day: stock counts, sales, cash and profit, for a business with staff" onClick={() => {
+                        const on = !business.shop_book;
+                        if (!window.confirm(on ? `Turn on the shop book for ${business.name}? Its managers and attendants get a Shop book page.` : `Turn off the shop book for ${business.name}? Its records are kept, hidden, until it's turned on again.`)) return;
+                        void action.run(async () => { await api("PATCH", `/v1/platform/businesses/${business.id}/shop-book`, { enabled: on }); await reload(); }, on ? `The shop book is on for ${business.name}.` : `The shop book is off for ${business.name}.`);
+                      }}>{business.shop_book ? "Shop book: on" : "Shop book"}</Button>{" "}
                       <Button small kind="ghost" onClick={() => setOwnerFor(business)}>Owner</Button>{" "}
                       {business.status === "active" ? (
                         <Button small kind="ghost" busy={action.busy} onClick={() => {

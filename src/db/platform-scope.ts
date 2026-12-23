@@ -293,6 +293,12 @@ export async function setReviewSignIn(businessId: string, email: string, until: 
 }
 
 /** The accounts open for review now, by their one business: shown on the admins' Businesses list. */
+/** The businesses whose shop book is on (src/shop): for the admin's list. */
+export async function shopBooksOn(): Promise<Set<string>> {
+  const rows = (await ownerDb().execute(sql`select business_id from shop_books where enabled`)).rows as Array<{ business_id: string }>;
+  return new Set(rows.map((row) => row.business_id));
+}
+
 export async function reviewSignIns(now = new Date()): Promise<Map<string, { email: string; until: Date }>> {
   const rows = (await ownerDb().execute(sql`
     select m.business_id, u.email, u.review_sign_in_until as until from staff_users u join staff_memberships m on m.user_id = u.id
