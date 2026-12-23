@@ -198,25 +198,45 @@ function matchOne<T>(name: string, find: (wanted: string, loose: boolean) => T |
   return find(wanted, false) ?? (english ? find(english, false) : null) ?? find(wanted, true) ?? (english ? find(english, true) : null);
 }
 
-/** The one way of selling these words name: exact, or the item's retail way, or the only one they fit. */
+// The kind of sale, said with the name: "pork wholesale 10", "cooked chicken 2", "kuku choma 1".
+const KIND_WORDS: Record<string, string> = {
+  retail: "retail", rejareja: "retail", wholesale: "wholesale", jumla: "wholesale", bulk: "wholesale",
+  cooked: "cooked", fry: "cooked", fried: "cooked", choma: "cooked", roast: "cooked", roasted: "cooked", pika: "cooked", kupika: "cooked", imepikwa: "cooked", iliyopikwa: "cooked",
+};
+
+/**
+ * The one way of selling these words name: exact, or the item's retail way, or the only one they fit.
+ * Ways that share a name (Pork retail, Pork wholesale, Pork cooked, all "Pork") are told apart by a
+ * kind word with it; without one, the retail way.
+ */
 export function findOption(name: string, catalog: Catalog): Catalog["options"][number] | null {
   const options = catalog.options.filter((option) => option.active);
-  return matchOne(name, (wanted, loose) => {
-    const exact = options.filter((option) => sameWords(norm(option.name), wanted, loose));
+  const pick = (wanted: string, loose: boolean, kind: string | null) => {
+    const ofKind = (option: Catalog["options"][number]) => !kind || option.kind === kind;
+    const exact = options.filter((option) => sameWords(norm(option.name), wanted, loose) && ofKind(option));
     if (exact.length === 1) return exact[0];
-    if (exact.length > 1) return null;
+    if (exact.length > 1) {
+      const retail = exact.filter((option) => option.kind === "retail");
+      return !kind && retail.length === 1 ? retail[0] : null;
+    }
     const items = catalog.items.filter((entry) => entry.active && sameWords(norm(entry.name), wanted, loose));
     if (items.length === 1) {
-      const ways = options.filter((option) => option.stockItemId === items[0].id);
+      const ways = options.filter((option) => option.stockItemId === items[0].id && ofKind(option));
       const retail = ways.filter((option) => option.kind === "retail");
-      if (retail.length === 1) return retail[0];
+      if (!kind && retail.length === 1) return retail[0];
       return ways.length === 1 ? ways[0] : null;
     }
     if (loose || items.length) return null;
     const parts = wanted.split(" ");
-    const fits = options.filter((option) => parts.every((part) => norm(option.name).split(" ").some((word) => word.startsWith(plural(part)))));
+    const fits = options.filter((option) => ofKind(option) && parts.every((part) => norm(option.name).split(" ").some((word) => word.startsWith(plural(part)))));
     return fits.length === 1 ? fits[0] : null;
-  });
+  };
+  const whole = matchOne(name, (wanted, loose) => pick(wanted, loose, null));
+  if (whole) return whole;
+  const words = norm(name).split(" ");
+  const kinds = [...new Set(words.map((word) => KIND_WORDS[word]).filter(Boolean))];
+  const rest = words.filter((word) => !KIND_WORDS[word]).join(" ");
+  return kinds.length === 1 && rest ? matchOne(rest, (wanted, loose) => pick(wanted, loose, kinds[0])) : null;
 }
 
 export function findItem(name: string, catalog: Catalog): Catalog["items"][number] | null {

@@ -90,3 +90,29 @@ test("an answer to one question: the number in it", () => {
   for (const [text, value] of [["12", 12], ["12.5 kg", 12.5], ["17,700", 17_700], ["ksh 1,100", 1_100], ["nusu", 0.5], ["hakuna", 0], ["0", 0], ["imebaki 3", 3]] as const) assert.equal(readNumber(text), value, text);
   for (const text of ["what?", "12 and 5", "beef 2 cash"]) assert.equal(readNumber(text), null, text);
 });
+
+test("ways of selling that share a name: told apart by a kind word, retail without one", () => {
+  const pork: Catalog = {
+    items: [item("pork", "Pork", "kg"), item("chicken", "Chicken", "kg")],
+    options: [
+      option("pork-r", "pork", "Pork", "retail", "kg", 55_000),
+      option("pork-w", "pork", "Pork", "wholesale", "kg", 40_000),
+      option("pork-c", "pork", "Pork", "cooked", "kg", 65_000),
+      option("chicken-r", "chicken", "Chicken", "retail", "kg", 70_000),
+      option("chicken-c", "chicken", "Chicken", "cooked", "kg", 90_000),
+    ],
+  };
+  const lineOf = (text: string) => { const parsed = readShopMessage(text, pork) as any; return parsed?.kind === "sale" ? parsed.lines[0].optionId : null; };
+  assert.equal(lineOf("pork 1.5 mpesa SLK4H7XQ2P"), "pork-r");
+  assert.equal(lineOf("pork wholesale 10 cash"), "pork-w");
+  assert.equal(lineOf("wholesale pork 10 cash"), "pork-w");
+  assert.equal(lineOf("pork jumla 10 cash"), "pork-w");
+  assert.equal(lineOf("chicken cooked 2 cash"), "chicken-c");
+  assert.equal(lineOf("kuku choma 1 cash"), "chicken-c");
+  assert.equal(lineOf("kuku 1 cash"), "chicken-r");
+  // A kind this item isn't sold as: not guessed.
+  assert.equal(lineOf("chicken wholesale 3 cash"), null);
+  // The original catalogue is unchanged: a way named with its kind still matches whole.
+  assert.equal((read("beef fry plate 4 cash") as any).lines[0].optionId, "fry");
+  assert.equal((read("beef 2 cash") as any).lines[0].optionId, "beef-r");
+});

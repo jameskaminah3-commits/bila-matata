@@ -110,7 +110,10 @@ export async function prepareShop(business: Business, staff: ShopStaff, parsed: 
         const price = priceLine(option, line);
         if (!price) return refuse("invalid_quantity", tr(staff, `How much ${option.name}?`, `${option.name} ngapi?`));
         total += price.totalMinor;
-        parts.push(`${option.name} ${amount(price.quantity)} ${option.unit} × ${ksh(price.unitPriceMinor)} = ${ksh(price.totalMinor)}`);
+        // Ways that share a name say which one: "Pork (wholesale)".
+        const twin = catalog.options.some((entry) => entry.active && entry.id !== option.id && entry.name.trim().toLowerCase() === option.name.trim().toLowerCase());
+        const label = twin ? `${option.name} (${tr(staff, option.kind, KIND_SW[option.kind] ?? option.kind)})` : option.name;
+        parts.push(`${label} ${amount(price.quantity)} ${option.unit} × ${ksh(price.unitPriceMinor)} = ${ksh(price.totalMinor)}`);
       }
       if (parsed.payment === "credit" && !parsed.customer) return refuse("customer_required", tr(staff, "Who owes it? A sale on credit needs their name.", "Nani anadaiwa? Mauzo ya deni yanahitaji jina lake."));
       return {
@@ -513,7 +516,10 @@ const MENU_WORDS = /^\s*(menu|menyu|shop|duka|shop book|daftari|help|msaada|star
 const TODAY_WORDS = /^(today|today'?s sales|sales today|sales|leo|mauzo|mauzo ya leo|mauzo leo)$/;
 const WEEK_WORDS = /^(week|this week|wiki|wiki hii|profit|faida)$/;
 // Words only someone writing in Kiswahili sends: the replies switch to Kiswahili until they choose English.
-const SWAHILI_MARKERS = /\b(asubuhi|funga|jioni|nusu|robo|kuku|mbuzi|ng'?ombe|leo|mauzo|menyu|duka|habari|nimeuza|nimelipa|deni|taslimu|hakuna|imeisha|matumizi|imeharibika|tumepokea|daftari|msaada)\b/;
+const KIND_SW: Record<string, string> = { retail: "rejareja", wholesale: "jumla", cooked: "iliyopikwa", service: "huduma" };
+
+// Words of a Swahili sentence, not the names of what's sold ("kuku 2 cash" is said in English too).
+const SWAHILI_MARKERS = /\b(asubuhi|funga|jioni|nusu|robo|leo|mauzo|menyu|duka|habari|nimeuza|nimelipa|deni|taslimu|hakuna|imeisha|matumizi|imeharibika|tumepokea|daftari|msaada)\b/;
 
 /** A row's title (as a tap sends it, in either language) or one of its words: its id. */
 function keywordRow(text: string, staff: ShopStaff): string | null {
