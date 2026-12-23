@@ -27,7 +27,10 @@ import { splitMessage, toWhatsappText } from "../channels/whatsapp/format.ts";
 import { sendButtons, sendList, sendText } from "../channels/whatsapp/graph.ts";
 import { answerGuide, applyShopChange, isGuide, runShopTool, SHOP_INSTRUCTIONS, shopDeclarations, shopFor, shopReply, type GuideStep, type Lang, type ShopReply } from "../shop/whatsapp.ts";
 import type { Catalog as ShopCatalog } from "../shop/store.ts";
-import { connectionFor } from "../channels/whatsapp/numbers.ts";
+import { connectionFor, teamLineFor } from "../channels/whatsapp/numbers.ts";
+import { anyBusinessById } from "../businesses/registry.ts";
+import { lineCodeOwner, lineTeamsOf, type LineTeam } from "../db/platform-scope.ts";
+import { STUDIO } from "../studio/brand.ts";
 import type { InboundMessage } from "../channels/whatsapp/webhook.ts";
 import type { Business } from "../db/schema.ts";
 import { openAlertWindow, setWhatsappAlerts } from "../conversations/team-alerts.ts";
@@ -53,6 +56,8 @@ const ALERTS_OFF = /^\s*(off|alerts off|stop alerts)\s*[.!]?\s*$/i;
 const YES = /^(yes|y|yes please|ndio|ndiyo|confirm|apply|sawa)[.! ]*$/i;
 const NO = /^(no|n|hapana|cancel|stop|don'?t)[.! ]*$/i;
 const LINK = /^\s*link\s+(\d{6})\s*$/i;
+/** On Bila Matata's number, for someone on more than one team there: which business answers. */
+const SWITCH = /^\s*(switch|switch business|change business|badilisha|badili biashara)\s*[.!]?\s*$/i;
 
 // ── Linking a number ──────────────────────────────────────────────────
 
@@ -92,11 +97,24 @@ async function staffForNumber(businessId: string, address: string): Promise<Staf
 
 // ── Sending and remembering ───────────────────────────────────────────
 
+/**
+ * Where a team member's replies come from: the business's own number, or
+ * Bila Matata's line (numbers.ts). On a line several teams share, each
+ * message starts with the business's name, so nobody mixes them up.
+ */
+async function lineTo(ctx: WhatsappContext, business: Business, address: string): Promise<{ target: { version: string; phoneNumberId: string; accessToken: string }; heading: string } | null> {
+  const line = await teamLineFor(business.id);
+  if (!line) return null;
+  const target = { version: ctx.whatsapp.graphVersion, phoneNumberId: line.connection.phoneNumberId, accessToken: line.connection.accessToken };
+  const shared = line.shared || (business.id === STUDIO.businessId && (await lineTeamsOf(business.id, address)).some((team) => team.businessId !== business.id && !team.moved));
+  return { target, heading: shared ? `*${business.name}*\n` : "" };
+}
+
 async function reply(ctx: WhatsappContext, business: Business, staff: Staff | null, address: string, text: string): Promise<void> {
-  const connection = await connectionFor(business.id);
-  if (!connection) return;
-  const target = { version: ctx.whatsapp.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken };
-  for (const part of splitMessage(toWhatsappText(text))) {
+  const line = await lineTo(ctx, business, address);
+  if (!line) return;
+  const { target } = line;
+  for (const part of splitMessage(toWhatsappText(line.heading + text))) {
     const sent = await sendText(target, address, part);
     if (!sent.ok) {
       console.warn(`[owner] ${business.id}: a reply to a team member wasn't sent`);
@@ -110,10 +128,10 @@ const confirmQuestion = (staff: Staff | null) => tr(staff, `Reply YES to apply i
 
 /** A question with buttons to tap (a tap sends the button's title); the plain question if they aren't accepted. */
 async function replyButtons(ctx: WhatsappContext, business: Business, staff: Staff, address: string, body: string, buttons: Array<{ id: string; title: string }>): Promise<void> {
-  const connection = await connectionFor(business.id);
-  if (!connection) return;
-  const target = { version: ctx.whatsapp.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken };
-  const shown = toWhatsappText(body);
+  const line = await lineTo(ctx, business, address);
+  if (!line) return;
+  const { target } = line;
+  const shown = toWhatsappText(line.heading + body);
   if (shown.length <= 1024 && (await sendButtons(target, address, shown, buttons)).ok) {
     await remember(business.id, staff.userId, "zaina", body, null);
     return;
@@ -123,11 +141,11 @@ async function replyButtons(ctx: WhatsappContext, business: Business, staff: Sta
 
 /** A change to confirm, with WhatsApp's own YES and NO buttons; typed YES or NO works the same. */
 async function replyConfirm(ctx: WhatsappContext, business: Business, staff: Staff, address: string, lead: string, summary: string): Promise<void> {
-  const connection = await connectionFor(business.id);
-  if (!connection) return;
-  const target = { version: ctx.whatsapp.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken };
+  const line = await lineTo(ctx, business, address);
+  if (!line) return;
+  const { target } = line;
   const body = `${lead ? `${lead}\n\n` : ""}${summary}\n\n${tr(staff, `Tap YES to apply it, or NO to cancel (within ${CHANGE_MINUTES} minutes).`, `Bonyeza NDIO kuhifadhi, au HAPANA kuacha (ndani ya dakika ${CHANGE_MINUTES}).`)}`;
-  const shown = toWhatsappText(body);
+  const shown = toWhatsappText(line.heading + body);
   if (shown.length <= 1024) {
     const sent = await sendButtons(target, address, shown, staff.lang === "sw" ? [{ id: "change-yes", title: "NDIO" }, { id: "change-no", title: "HAPANA" }] : [{ id: "change-yes", title: "YES" }, { id: "change-no", title: "NO" }]);
     if (sent.ok) {
@@ -141,10 +159,10 @@ async function replyConfirm(ctx: WhatsappContext, business: Business, staff: Sta
 
 /** WhatsApp's own list to choose from; a plain list of the rows if it isn't accepted. */
 async function replyList(ctx: WhatsappContext, business: Business, staff: Staff, address: string, body: string, button: string, rows: Array<{ id: string; title: string; description: string }>): Promise<void> {
-  const connection = await connectionFor(business.id);
-  if (!connection) return;
-  const target = { version: ctx.whatsapp.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken };
-  const sent = await sendList(target, address, toWhatsappText(body), button, rows);
+  const line = await lineTo(ctx, business, address);
+  if (!line) return;
+  const { target } = line;
+  const sent = await sendList(target, address, toWhatsappText(line.heading + body), button, rows);
   if (sent.ok) {
     await remember(business.id, staff.userId, "zaina", `${body}\n${rows.map((row) => `• ${row.title}`).join("\n")}`, null);
     return;
@@ -168,6 +186,8 @@ export async function takeOwnerMessage(ctx: WhatsappContext, business: Business,
     void runForBusiness(business.id, () => linkFrom(ctx, business, message.from, link[1])).catch((error) => console.error("[owner] linking failed:", error));
     return true;
   }
+  // Bila Matata's own number is also the team line of businesses without their own yet.
+  if (business.id === STUDIO.businessId && (await routeOnLine(ctx, business, message))) return true;
   const staff = await staffForNumber(business.id, message.from);
   if (!staff) return false;
   // They wrote: the next 24 hours of WhatsApp alerts to them are free (team-alerts.ts).
@@ -176,28 +196,105 @@ export async function takeOwnerMessage(ctx: WhatsappContext, business: Business,
   return true;
 }
 
-async function linkFrom(ctx: WhatsappContext, business: Business, address: string, code: string): Promise<void> {
-  const verdict = await consumeLimits([{ key: `owner-link:${business.id}:${address}`, limit: 5, windowSeconds: 3600 }]);
-  if (!verdict.allowed) return;
-  const linked = await inBusiness(async (_db, client) => {
+/** Links the number to whoever's code it is, in that business; their user id, or null. */
+async function linkIn(businessId: string, code: string, address: string, userId?: string): Promise<string | null> {
+  return inBusiness(async (_db, client) => {
     const { rows: [row] } = await client.query<{ user_id: string }>(
-      "select user_id from staff_whatsapp where business_id = $1 and link_code = $2 and link_expires_at > now()", [business.id, code]);
+      "select user_id from staff_whatsapp where business_id = $1 and link_code = $2 and link_expires_at > now() and ($3::uuid is null or user_id = $3)", [businessId, code, userId ?? null]);
     if (!row) return null;
     // A number belongs to one team member at a time.
-    await client.query("update staff_whatsapp set address = null where business_id = $1 and address = $2 and user_id <> $3", [business.id, address, row.user_id]);
-    await client.query("update staff_whatsapp set address = $3, linked_at = now(), link_code = null, link_expires_at = null where business_id = $1 and user_id = $2", [business.id, row.user_id, address]);
+    await client.query("update staff_whatsapp set address = null where business_id = $1 and address = $2 and user_id <> $3", [businessId, address, row.user_id]);
+    await client.query("update staff_whatsapp set address = $3, linked_at = now(), line_chosen_at = now(), link_code = null, link_expires_at = null where business_id = $1 and user_id = $2", [businessId, row.user_id, address]);
     return row.user_id;
-  }, business.id);
+  }, businessId);
+}
+
+async function linkFrom(ctx: WhatsappContext, line: Business, address: string, code: string): Promise<void> {
+  const verdict = await consumeLimits([{ key: `owner-link:${line.id}:${address}`, limit: 5, windowSeconds: 3600 }]);
+  if (!verdict.allowed) return;
+  let business = line;
+  // On Bila Matata's number, a code can also be from a business that uses it as its team line.
+  // A code that would fit both (one in a million) links nobody: a code must name one person.
+  const owner = line.id === STUDIO.businessId ? await lineCodeOwner(code) : null;
+  const ownCode = await inBusiness(async (_db, client) => (await client.query(
+    "select 1 from staff_whatsapp where business_id = $1 and link_code = $2 and link_expires_at > now()", [line.id, code])).rowCount === 1, line.id);
+  let linked: string | null = null;
+  if (ownCode && !owner) linked = await linkIn(line.id, code, address);
+  else if (owner && !ownCode) {
+    const other = await anyBusinessById(owner.businessId);
+    linked = other ? await linkIn(other.id, code, address, owner.userId) : null;
+    if (linked && other) business = other;
+  }
   if (!linked) {
-    await reply(ctx, business, null, address, "That code isn't valid or has expired. Get a new one in the dashboard: Settings → Manage from WhatsApp.");
+    await reply(ctx, line, null, address, "That code isn't valid or has expired. Get a new one in the dashboard: tap the bell, then Link my WhatsApp number.");
     return;
   }
   const staff = await staffForNumber(business.id, address);
   await openAlertWindow(business.id, address).catch((error) => console.error("[owner] alert window not kept:", error));
   const shop = staff ? await shopFor(business, staff) : null;
-  await reply(ctx, business, staff, address, shop
+  const others = business.id === STUDIO.businessId || line.id === STUDIO.businessId
+    ? (await lineTeamsOf(STUDIO.businessId, address)).filter((team) => !team.moved && team.businessId !== business.id)
+    : [];
+  const onLine = business.id !== line.id
+    ? `\nThis is Bila Matata's WhatsApp, which ${business.name} uses for now: what you send here goes to ${business.name} only.`
+    : "";
+  const switching = others.length ? `\nThis number is on more than one team here: send SWITCH to change business.` : "";
+  await reply(ctx, business, staff, address, (shop
     ? `Linked. This number now keeps ${business.name}'s shop book with Zaina. Send MENU to start, or a sale like "${shop.options.find((option) => option.active)?.name.toLowerCase() ?? "sold 1200"} ${shop.options.length ? "2 " : ""}cash". Nothing is saved until you tap YES.\nKwa Kiswahili, tuma KISWAHILI.`
-    : `Linked. This number now manages ${business.name} with Zaina. Try "How many orders today?" or "Change the price of chicken to 450". Nothing changes until you reply YES.`);
+    : `Linked. This number now manages ${business.name} with Zaina. Try "How many orders today?" or "Change the price of chicken to 450". Nothing changes until you reply YES.`) + onLine + switching);
+}
+
+/**
+ * On Bila Matata's own number: a number linked to a business that uses it
+ * as its team line reaches that business's team assistant, never the
+ * studio's chat. Someone on several teams here (Bila Matata's own, a
+ * butchery) is answered by the one chosen last, and SWITCH changes it.
+ * False when it's for the studio itself (its own team or a customer).
+ */
+async function routeOnLine(ctx: WhatsappContext, line: Business, message: InboundMessage): Promise<boolean> {
+  const teams = await lineTeamsOf(line.id, message.from);
+  if (!teams.some((team) => team.businessId !== line.id)) return false;
+  const live = teams.filter((team) => !team.moved);
+  const named = await Promise.all(teams.map(async (team) => ({ team, business: await anyBusinessById(team.businessId) })));
+  const nameOf = (team: LineTeam) => named.find((entry) => entry.team === team)?.business?.name ?? team.businessId;
+  const say = async (text: string) => {
+    const connection = await connectionFor(line.id);
+    if (connection) await sendText({ version: ctx.whatsapp.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken }, message.from, toWhatsappText(text));
+  };
+  // Every team it reached here has its own number now: pointed there, nothing else.
+  if (!live.length) {
+    const moved = teams.find((team) => team.moved)!;
+    await say(`${nameOf(moved)} now has its own WhatsApp number${moved.ownNumber ? `: ${moved.ownNumber}` : ""}. Please send your messages there; your number is already linked, so just write.`);
+    return true;
+  }
+  const text = message.kind === "text" ? (message.text ?? "").trim() : "";
+  if (live.length > 1) {
+    if (SWITCH.test(text)) {
+      const connection = await connectionFor(line.id);
+      if (!connection) return true;
+      const target = { version: ctx.whatsapp.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken };
+      const rows = live.map((team, index) => ({ id: `line-${index}`, title: nameOf(team).slice(0, 24), description: index === 0 ? "Answering now" : "Tap to switch" }));
+      const sent = await sendList(target, message.from, "Which business? Your messages here go to the one you choose, until you switch again.", "Choose", rows);
+      if (!sent.ok) await say(`Which business? Send its name:\n${live.map((team) => `• ${nameOf(team)}`).join("\n")}`);
+      return true;
+    }
+    const said = text.toLowerCase();
+    const picked = said ? live.find((team) => nameOf(team).toLowerCase() === said || nameOf(team).slice(0, 24).toLowerCase() === said) : undefined;
+    if (picked) {
+      await inBusiness((_db, client) => client.query("update staff_whatsapp set line_chosen_at = now() where business_id = $1 and user_id = $2", [picked.businessId, picked.userId]), picked.businessId);
+      await say(`*${nameOf(picked)}*\nNow on ${nameOf(picked)}. Send MENU to start. To change, send SWITCH.`);
+      return true;
+    }
+  }
+  const current = live[0];
+  if (current.businessId === line.id) return false;
+  const business = named.find((entry) => entry.team === current)?.business;
+  if (!business) return false;
+  const staff = await staffForNumber(business.id, message.from);
+  if (!staff) return false;
+  await openAlertWindow(business.id, message.from).catch((error) => console.error("[owner] alert window not kept:", error));
+  void runForBusiness(business.id, () => answerOwner(ctx, business, staff, message)).catch((error) => console.error("[owner] answering failed:", error));
+  return true;
 }
 
 async function answerOwner(ctx: WhatsappContext, business: Business, staff: Staff, message: InboundMessage): Promise<void> {

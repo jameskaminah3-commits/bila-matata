@@ -5,6 +5,8 @@
 //   GET   /v1/platform/businesses      every business on the platform
 //   PATCH /v1/platform/businesses/:id  { status: active | paused }: the platform team pauses or resumes one
 //                                      { daily_token_cap }: its daily AI allowance, in model tokens (DAILY_TOKEN_CAP_RANGE)
+//   PUT   /v1/platform/businesses/:id/whatsapp-line  { on }: Bila Matata's WhatsApp as its team line,
+//                                      until it connects its own number
 //   GET   /v1/platform/overview        every business's day: model use against its budget, chats,
 //                                      waiting handoffs, failed turns, WhatsApp; and what the platform has switched on
 //   POST  /v1/platform/businesses      { id, name, allowed_origins, business_type?, time_zone?, daily_token_cap?,
@@ -29,7 +31,7 @@ import type { PlatformConfig } from "../config.ts";
 import { anyBusinessById, clearBusinessCache, everyBusiness } from "../businesses/registry.ts";
 import { inBusiness, runForBusiness } from "../db/tenant.ts";
 import { businessDay } from "../gateway/spend-cap.ts";
-import { createBusinessWithOwner, findStaffByEmail, handOverBusiness, membershipsOf, ownersOf, setBusinessStatus, reviewSignIns, setReviewSignIn, shopBooksOn } from "../db/platform-scope.ts";
+import { createBusinessWithOwner, findStaffByEmail, handOverBusiness, membershipsOf, ownersOf, setBusinessStatus, reviewSignIns, setReviewSignIn, setSharedLine, sharedLinesOn, shopBooksOn } from "../db/platform-scope.ts";
 import { businessTiers, businessTypes, workingType, type BusinessTier, type BusinessType } from "../db/schema.ts";
 import { BillingError, choosePlan, planById, setBusinessTier, setDailyTokenCap, setPlatformPayments } from "../billing/store.ts";
 import { createStudioInvoice } from "../studio/invoices.ts";
@@ -39,6 +41,7 @@ import { TYPES_WITH_OWN_CONNECTOR } from "../engine/tool-sets.ts";
 import { normalizeOrigin } from "../gateway/origin.ts";
 import { sendEmail } from "./mailer.ts";
 import { requirePlatformAdmin, requireStaff } from "../staff/auth.ts";
+import { STUDIO } from "../studio/brand.ts";
 import { addedEmail, canEmailLinks, inviteEmail, passwordLink, passwordLinkToken, unknownPassword } from "../staff/password-links.ts";
 import { hashPassword, passwordProblem } from "../staff/passwords.ts";
 import { signals } from "./platform-state.ts";
@@ -172,10 +175,25 @@ export function registerPlatformRoutes(app: Express, config: PlatformConfig): vo
     }
   });
 
+  // Bila Matata's WhatsApp as the business's team line, until it connects its own number (migration 0060).
+  app.put("/v1/platform/businesses/:businessId/whatsapp-line", staff, requirePlatformAdmin, async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const business = await anyBusinessById(String(req.params.businessId));
+      if (!business) return res.status(404).json({ error: "not_found" });
+      if (typeof req.body?.on !== "boolean") return res.status(400).json({ error: "invalid_on", message: "on is true or false." });
+      if (business.id === STUDIO.businessId) return res.status(409).json({ error: "own_line", message: "This is the business whose number is the line." });
+      await setSharedLine(business.id, req.body.on, staffOf(req).user.id);
+      console.warn(`[platform] ${business.id} ${req.body.on ? "uses" : "no longer uses"} Bila Matata's WhatsApp as its team line, by ${staffOf(req).user.email}`);
+      res.json({ business_id: business.id, whatsapp_line: req.body.on });
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.get("/v1/platform/overview", staff, requirePlatformAdmin, async (_req: Request, res: Response, next: NextFunction) => {
     try {
       const businesses = await everyBusiness();
-      const [reviews, shopBooks] = await Promise.all([reviewSignIns(), shopBooksOn()]);
+      const [reviews, shopBooks, sharedLines] = await Promise.all([reviewSignIns(), shopBooksOn(), sharedLinesOn()]);
       const rows = await Promise.all(businesses.map((business) => runForBusiness(business.id, () => inBusiness(async (_db, client) => {
         const { rows: [row] } = await client.query<{
           tokens_today: string | null; chats_7d: number; waiting: number; turns_24h: number; failed_24h: number;
@@ -214,6 +232,7 @@ export function registerPlatformRoutes(app: Express, config: PlatformConfig): vo
           daily_token_cap: business.dailyTokenCap,
           review_sign_in: reviews.get(business.id) ?? null,
           shop_book: shopBooks.has(business.id),
+          whatsapp_line: sharedLines.has(business.id),
           chats_7d: row.chats_7d,
           waiting: row.waiting,
           turns_24h: row.turns_24h,

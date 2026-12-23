@@ -683,7 +683,7 @@ function AlertsDialog(props: { me: Me; businessId: string | null; onClose: () =>
 }
 
 type MyWhatsapp = {
-  linked_number: string | null; code: string | null; business_number: string | null; whatsapp_connected: boolean;
+  linked_number: string | null; code: string | null; business_number: string | null; whatsapp_connected: boolean; shared_line?: boolean;
   alerts: { on: boolean; paid: boolean; free_until: string | null; sent_at: string | null; error: string | null; error_at: string | null } | null;
 };
 
@@ -699,6 +699,7 @@ function WhatsappAlerts(props: { businessId: string }) {
   return (
     <section>
       <h3>On WhatsApp</h3>
+      {data.shared_line ? <p className="muted small">For now this business uses Bila Matata's WhatsApp number: what you send there goes to this business only, and replies are headed with its name. When it connects its own number, just write to that one instead.</p> : null}
       {!data.whatsapp_connected ? <p className="muted">The business's WhatsApp number isn't connected yet.</p>
         : !data.linked_number ? (
           data.code ? (

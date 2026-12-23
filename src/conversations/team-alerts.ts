@@ -36,7 +36,7 @@ import { sendIntegrationEvent } from "../integrations/events.ts";
 import { notifyRecipients, type RecipientAlert } from "../notifications/dispatch.ts";
 import { sendTemplate, sendText, type GraphFailure } from "../channels/whatsapp/graph.ts";
 import { everyBusiness } from "../businesses/registry.ts";
-import { connectionFor } from "../channels/whatsapp/numbers.ts";
+import { teamLineFor } from "../channels/whatsapp/numbers.ts";
 
 export type AlertEvent =
   | TeamEvent
@@ -393,7 +393,8 @@ type Content = { text: string; parameters: string[] };
 /** Sends one alert to one person: free within their 24 hours, else as the paid template if they chose it. Null when sent, else why not. */
 async function sendWhatsappAlert(businessId: string, person: Linked, content: Content): Promise<string | null> {
   if (!person.free && !person.paid_alerts) return "paused";
-  const connection = settings.graphVersion ? await connectionFor(businessId) : null;
+  // Its own number, or Bila Matata's line until it has one (numbers.ts).
+  const connection = settings.graphVersion ? (await teamLineFor(businessId))?.connection ?? null : null;
   if (!settings.graphVersion || !connection) return "The business's WhatsApp number isn't connected.";
   const target = { version: settings.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken };
   const result = person.free
@@ -482,7 +483,7 @@ export async function sweepAlertWindows(): Promise<number> {
            and (renew_reminded_at is null or renew_reminded_at < last_message_at)
          returning address`, [business.id])).rows, business.id);
       if (due.length === 0) continue;
-      const connection = await connectionFor(business.id);
+      const connection = (await teamLineFor(business.id))?.connection;
       if (!connection) continue;
       const name = (await getBusinessSettings(business.id))?.displayName ?? business.name;
       const target = { version: settings.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken };

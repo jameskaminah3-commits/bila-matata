@@ -11,6 +11,7 @@ import { deleteSecret, getSecret, putSecret } from "../../businesses/secrets.ts"
 import { appPool } from "../../db/platform-db.ts";
 import { whatsappNumbers, type FollowupParameter, type WhatsappNumber } from "../../db/schema.ts";
 import { inBusiness } from "../../db/tenant.ts";
+import { STUDIO } from "../../studio/brand.ts";
 
 export const ACCESS_TOKEN_SECRET = "whatsapp_access_token";
 
@@ -33,6 +34,25 @@ export async function connectionFor(businessId: string): Promise<WhatsappConnect
   if (!number || number.status !== "active") return null;
   const accessToken = await getSecret(businessId, ACCESS_TOKEN_SECRET);
   return accessToken ? { ...number, accessToken } : null;
+}
+
+/** Whether an admin gave the business Bila Matata's WhatsApp as its team line (migration 0060). */
+export async function hasSharedLine(businessId: string): Promise<boolean> {
+  if (businessId === STUDIO.businessId) return false;
+  return inBusiness(async (_db, client) => (await client.query("select 1 from whatsapp_shared_line where business_id = $1", [businessId])).rowCount === 1, businessId);
+}
+
+/**
+ * The number a business's team is written to from: its own, or, until it
+ * connects one, Bila Matata's when an admin gave it that line. shared says
+ * which, so the business's name can head each message.
+ */
+export async function teamLineFor(businessId: string): Promise<{ connection: WhatsappConnection; shared: boolean } | null> {
+  const own = await connectionFor(businessId);
+  if (own) return { connection: own, shared: false };
+  if (!(await hasSharedLine(businessId))) return null;
+  const line = await connectionFor(STUDIO.businessId);
+  return line ? { connection: line, shared: true } : null;
 }
 
 export type ConnectionInput = {

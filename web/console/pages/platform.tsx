@@ -38,6 +38,7 @@ type Overview = {
     daily_token_cap: number | null;
     review_sign_in: { email: string; until: string } | null;
     shop_book?: boolean;
+    whatsapp_line?: boolean;
     chats_7d: number;
     waiting: number;
     turns_24h: number;
@@ -281,6 +282,15 @@ function BusinessesTab() {
                         if (!window.confirm(on ? `Turn on the shop book for ${business.name}? Its managers and attendants get a Shop book page.` : `Turn off the shop book for ${business.name}? Its records are kept, hidden, until it's turned on again.`)) return;
                         void action.run(async () => { await api("PATCH", `/v1/platform/businesses/${business.id}/shop-book`, { enabled: on }); await reload(); }, on ? `The shop book is on for ${business.name}.` : `The shop book is off for ${business.name}.`);
                       }}>{business.shop_book ? "Shop book: on" : "Shop book"}</Button>{" "}
+                      {business.id !== "bilamatata" && (!business.whatsapp || business.whatsapp_line) ? (
+                        <Button small kind="ghost" busy={action.busy} title="Its team uses Bila Matata's WhatsApp number for the shop book and alerts, until it connects its own" onClick={() => {
+                          const on = !business.whatsapp_line;
+                          if (!window.confirm(on
+                            ? `Let ${business.name}'s team use Bila Matata's WhatsApp number? Each person links their own number with the code from their dashboard. Messages and alerts come from Bila Matata's number, headed "${business.name}". When ${business.name} connects its own number, that one takes over and nobody links again.`
+                            : `Stop ${business.name}'s team using Bila Matata's WhatsApp number? Their messages there go to Bila Matata's chat instead, and their alerts come by email.`)) return;
+                          void action.run(async () => { await api("PUT", `/v1/platform/businesses/${business.id}/whatsapp-line`, { on }); await reload(); }, on ? `${business.name}'s team can use Bila Matata's WhatsApp.` : `${business.name}'s team no longer uses Bila Matata's WhatsApp.`);
+                        }}>{business.whatsapp ? "WhatsApp line: own number" : business.whatsapp_line ? "WhatsApp line: on" : "WhatsApp line"}</Button>
+                      ) : null}{" "}
                       <Button small kind="ghost" onClick={() => setOwnerFor(business)}>Owner</Button>{" "}
                       {business.status === "active" ? (
                         <Button small kind="ghost" busy={action.busy} onClick={() => {

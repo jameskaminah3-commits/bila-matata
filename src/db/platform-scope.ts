@@ -305,3 +305,60 @@ export async function reviewSignIns(now = new Date()): Promise<Map<string, { ema
     where u.review_sign_in_until > ${now} and not u.is_platform_admin`)).rows as Array<{ business_id: string; email: string; until: Date | string }>;
   return new Map(rows.map((row) => [row.business_id, { email: row.email, until: new Date(row.until) }]));
 }
+
+// ── Bila Matata's WhatsApp as a business's team line ─────────────────
+
+/** The businesses granted Bila Matata's WhatsApp as their team line: for the admin's list. */
+export async function sharedLinesOn(): Promise<Set<string>> {
+  const rows = (await ownerDb().execute(sql`select business_id from whatsapp_shared_line`)).rows as Array<{ business_id: string }>;
+  return new Set(rows.map((row) => row.business_id));
+}
+
+/** Granted or taken away, by a platform admin. */
+export async function setSharedLine(businessId: string, on: boolean, userId: string): Promise<void> {
+  await ownerDb().execute(on
+    ? sql`insert into whatsapp_shared_line (business_id, granted_by) values (${businessId}, ${userId}) on conflict (business_id) do nothing`
+    : sql`delete from whatsapp_shared_line where business_id = ${businessId}`);
+}
+
+export type LineTeam = { businessId: string; userId: string; at: Date; ownNumber: string | null; moved: boolean };
+
+/**
+ * The teams a number reaches on the line business's own WhatsApp: the line
+ * business's team itself, and every business granted the line where this
+ * number was linked with a code (newest choice first). A business that has
+ * since connected its own number is marked moved, with that number, so the
+ * person is pointed to it. Only linked, current team members.
+ */
+export async function lineTeamsOf(lineBusinessId: string, address: string): Promise<LineTeam[]> {
+  if (!/^[0-9]{8,15}$/.test(address)) return [];
+  const result = await ownerDb().execute(sql`
+    select sw.business_id, sw.user_id, coalesce(sw.line_chosen_at, sw.linked_at) as at,
+           n.display_phone_number, (n.status = 'active') as own
+    from staff_whatsapp sw
+    join staff_memberships m on m.business_id = sw.business_id and m.user_id = sw.user_id
+    join staff_users u on u.id = sw.user_id and u.disabled_at is null
+    left join whatsapp_numbers n on n.business_id = sw.business_id
+    where sw.address = ${address} and sw.linked_at is not null
+      and (sw.business_id = ${lineBusinessId} or exists (select 1 from whatsapp_shared_line s where s.business_id = sw.business_id))
+    order by coalesce(sw.line_chosen_at, sw.linked_at) desc
+    limit 10`);
+  return (result.rows as Array<{ business_id: string; user_id: string; at: Date | string; display_phone_number: string | null; own: boolean | null }>).map((row) => ({
+    businessId: row.business_id, userId: row.user_id, at: new Date(row.at),
+    ownNumber: row.business_id !== lineBusinessId && row.own ? row.display_phone_number : null,
+    moved: row.business_id !== lineBusinessId && Boolean(row.own),
+  }));
+}
+
+/** Whose live link code this is, among the businesses on the line without their own number (none if it's ambiguous). */
+export async function lineCodeOwner(code: string): Promise<{ businessId: string; userId: string } | null> {
+  if (!/^[0-9]{6}$/.test(code)) return null;
+  const result = await ownerDb().execute(sql`
+    select sw.business_id, sw.user_id from staff_whatsapp sw
+    join whatsapp_shared_line s on s.business_id = sw.business_id
+    where sw.link_code = ${code} and sw.link_expires_at > now()
+      and not exists (select 1 from whatsapp_numbers n where n.business_id = sw.business_id and n.status = 'active')
+    limit 2`);
+  const rows = result.rows as Array<{ business_id: string; user_id: string }>;
+  return rows.length === 1 ? { businessId: rows[0].business_id, userId: rows[0].user_id } : null;
+}
