@@ -26,7 +26,9 @@ type Feed = { url: string; daily: boolean; last_read_at: string | null; last_ite
 type Parsed = { items: Array<{ section: string | null; name: string; description: string | null; price: string; price_max: string | null; currency: "KES" | "USD"; unit: string | null }>; problems: Array<{ line: number; text: string; reason: string }> };
 
 export function PricesPage(props: { businessId: string; role: Role; businessType: string | null; kind?: string | null; menuOnly?: boolean }) {
-  const list = useLoad(() => api<{ items: PriceItem[] }>("GET", businessPath(props.businessId, "/price-list")), [props.businessId]);
+  const list = useLoad(() => api<{ items: PriceItem[]; stock_from_book?: string[] }>("GET", businessPath(props.businessId, "/price-list")), [props.businessId]);
+  // Items whose stock is the shop book's shelf (Shop book → Set up → Sold online as).
+  const fromBook = new Set(list.data?.stock_from_book ?? []);
   // Each section's banner picture on the business's page (src/prices/section-images.ts).
   const banners = useLoad(() => api<{ pictures: Record<string, string> }>("GET", businessPath(props.businessId, "/catalogue-sections")), [props.businessId]);
   const [editing, setEditing] = useState<PriceItem | "new" | null>(null);
@@ -127,6 +129,7 @@ export function PricesPage(props: { businessId: string; role: Role; businessType
                           {item.available ? (item.stock !== null ? `${item.stock} left` : "In stock") : "Out of stock"}
                         </button>
                       ) : <span className={`chip${item.available ? " ok" : " waiting"}`}>{item.available ? "In stock" : "Out of stock"}</span>}
+                      {fromBook.has(item.id) ? <span className="muted small block">Stock from the shop book</span> : null}
                     </div>
                   </td>
                   {manager ? (
@@ -152,6 +155,7 @@ export function PricesPage(props: { businessId: string; role: Role; businessType
         <ItemEditor
           businessId={props.businessId}
           item={editing === "new" ? null : editing}
+          stockFromBook={editing !== "new" && fromBook.has(editing.id)}
           sections={sections.filter(Boolean)}
           onClose={() => setEditing(null)}
           onSaved={async (text) => {
@@ -178,7 +182,7 @@ export function PricesPage(props: { businessId: string; role: Role; businessType
   );
 }
 
-function ItemEditor(props: { businessId: string; item: PriceItem | null; sections: string[]; onClose: () => void; onSaved: (message: string) => void }) {
+function ItemEditor(props: { businessId: string; item: PriceItem | null; stockFromBook?: boolean; sections: string[]; onClose: () => void; onSaved: (message: string) => void }) {
   const [form, setForm] = useState({
     section: props.item?.section ?? "",
     name: props.item?.name ?? "",
@@ -253,7 +257,9 @@ function ItemEditor(props: { businessId: string; item: PriceItem | null; section
           <Field label="Per (optional)"><input maxLength={40} value={form.unit} onChange={(event) => set("unit", event.target.value)} placeholder="per bunch, per kg, per head" /></Field>
         </div>
         <label className="check"><input type="checkbox" checked={available} onChange={(event) => setAvailable(event.target.checked)} /><span>In stock (Zaina takes orders for it)</span></label>
-        <Field label="How many are left (optional)" hint="Each order takes from it and an unpaid one gives it back; at 0 Zaina says it's out. Leave empty to not count."><input type="number" min={0} max={1000000} inputMode="numeric" value={form.stock} onChange={(event) => set("stock", event.target.value)} placeholder="50" /></Field>
+        {props.stockFromBook
+          ? <Field label="How many are left" hint="From the shop book: what's on the shelf now, less orders waiting to be paid. It changes with each count, sale and delivery."><input type="number" value={form.stock} disabled readOnly /></Field>
+          : <Field label="How many are left (optional)" hint="Each order takes from it and an unpaid one gives it back; at 0 Zaina says it's out. Leave empty to not count."><input type="number" min={0} max={1000000} inputMode="numeric" value={form.stock} onChange={(event) => set("stock", event.target.value)} placeholder="50" /></Field>}
         <details className="more-details" open={more}>
           <summary>More details (optional)</summary>
           <div className="form-row">

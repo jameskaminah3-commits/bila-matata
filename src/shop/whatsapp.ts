@@ -27,6 +27,7 @@ import type { Prepared } from "../owner/changes.ts";
 import { ROLE_RANK } from "../staff/auth.ts";
 import { amount, closingSummary, ksh, onlineLine, tell } from "./notify.ts";
 import { freshen } from "./online.ts";
+import { checkOvernight } from "./stock.ts";
 import { priceLine } from "./reckon.ts";
 import {
   addDays, addExpense, addMove, closeDay, dayRefusal, getBook, getCatalog, getDay, getPeriod, localDay, onlineWaiting, recordSale, saveCounts, saveItem, saveOption, settleOnline, voidSale,
@@ -324,8 +325,14 @@ export const guideQuestion = (summary: string) => summary;
 
 // ── Saving it, on YES ─────────────────────────────────────────────────
 
-/** Saves a confirmed entry; changeId makes a repeated YES save a sale once. */
+/** Saves a confirmed entry; changeId makes a repeated YES save a sale once. Then the online menu's stock follows the shelf. */
 export async function applyShopChange(business: Business, payload: any, staff: ShopStaff, changeId: string): Promise<{ ok: boolean; message: string }> {
+  const result = await saveShopChange(business, payload, staff, changeId);
+  if (result.ok) void freshen(business);
+  return result;
+}
+
+async function saveShopChange(business: Business, payload: any, staff: ShopStaff, changeId: string): Promise<{ ok: boolean; message: string }> {
   if (rank(staff) < ROLE_RANK.agent) return { ok: false, message: tr(staff, "The shop book needs an attendant, manager or the owner. Nothing was saved.", "Daftari la duka ni la wahudumu, meneja au mwenye duka. Hakuna kilichohifadhiwa.") };
   if (!(await getBook(business.id)).enabled) return { ok: false, message: tr(staff, "The shop book isn't on for this business. Nothing was saved.", "Daftari la duka halijawashwa kwa biashara hii. Hakuna kilichohifadhiwa.") };
   const manager = isManager(staff);
@@ -355,7 +362,11 @@ export async function applyShopChange(business: Business, payload: any, staff: S
     }
     case "counts": {
       const saved = await saveCounts(business.id, payload.day, "opening", payload.counts, staff.userId, manager);
-      return saved.ok ? { ok: true, message: tr(staff, "Morning count saved. Now send each sale as it happens, like \"beef 2 cash\".", "Hesabu ya asubuhi imehifadhiwa. Sasa tuma kila mauzo yanapotokea, kama \"beef 2 cash\".") } : notSaved(saved);
+      if (!saved.ok) return notSaved(saved);
+      // Less than last night: the owner hears at once; an attendant counts blind, so isn't told.
+      const gone = await checkOvernight(business, payload.day, staff.name);
+      const message = tr(staff, "Morning count saved. Now send each sale as it happens, like \"beef 2 cash\".", "Hesabu ya asubuhi imehifadhiwa. Sasa tuma kila mauzo yanapotokea, kama \"beef 2 cash\".");
+      return { ok: true, message: manager && gone ? `${message}\n\n${gone}` : message };
     }
     case "move": {
       const added = await addMove(business.id, payload.day, { itemId: payload.itemId, kind: payload.move, quantity: payload.quantity, costMinor: payload.costMinor ?? null, paidFrom: payload.paidFrom ?? null, supplier: null, note: "From WhatsApp" }, staff.userId);
@@ -428,6 +439,10 @@ function dayText(staff: ShopStaff, view: DayView, live: boolean): string {
       `Droo inapaswa kuwa na ${ksh(r.cash.expectedMinor)} (float ${ksh(r.cash.floatMinor)}${r.cash.expensesMinor ? `, toa ${ksh(r.cash.expensesMinor)} zilizotoka` : ""}).`));
     const stock = r.items.filter((item) => item.expected !== null).map((item) => `${item.name} ${amount(item.expected!)} ${item.unit}${item.low ? tr(staff, " (low)", " (chache)") : ""}`);
     if (stock.length) lines.push(`${tr(staff, "Should be left", "Inapaswa kubaki")}: ${stock.join(", ")}.`);
+    const overnight = r.items.filter((item) => (item.overnight ?? 0) > 0);
+    if (overnight.length) lines.push(tr(staff,
+      `Gone overnight, before the morning count: ${overnight.map((item) => `${item.name} ${amount(item.overnight!)} ${item.unit}${item.overnightMinor ? ` (${ksh(item.overnightMinor)})` : ""}`).join(", ")}.`,
+      `Imepotea usiku, kabla ya hesabu ya asubuhi: ${overnight.map((item) => `${item.name} ${amount(item.overnight!)} ${item.unit}${item.overnightMinor ? ` (${ksh(item.overnightMinor)})` : ""}`).join(", ")}.`));
     const notCounted = r.items.filter((item) => item.opening === null).map((item) => item.name);
     if (notCounted.length && r.items.length) lines.push(`${tr(staff, "No morning count for", "Hakuna hesabu ya asubuhi ya")} ${notCounted.join(", ")}.`);
   }
@@ -461,8 +476,10 @@ export async function periodText(business: Business, staff: ShopStaff, period: s
       `${loss ? "Loss" : "Profit"} ${ksh(Math.abs(data.netMinor))}: sales less stock ${ksh(data.costMinor)}, expenses ${ksh(data.expensesMinor)}${data.wasteMinor ? `, waste ${ksh(data.wasteMinor)}` : ""}.`,
       `${loss ? "Hasara" : "Faida"} ${ksh(Math.abs(data.netMinor))}: mauzo toa stoki ${ksh(data.costMinor)}, matumizi ${ksh(data.expensesMinor)}${data.wasteMinor ? `, uharibifu ${ksh(data.wasteMinor)}` : ""}.`),
     top.length ? `${tr(staff, "Best", "Bora")}: ${top.map((item) => `${item.name} ${ksh(item.grossMinor ?? 0)}${item.perUnitMinor ? ` (${ksh(item.perUnitMinor)}/${item.unit})` : ""}`).join(", ")}.` : "",
-    data.cashShortMinor || data.unrecordedMinor
-      ? tr(staff, `To explain: cash short ${ksh(data.cashShortMinor)}, stock gone without a sale ${ksh(data.unrecordedMinor)}.`, `Ya kuelezea: upungufu wa pesa ${ksh(data.cashShortMinor)}, stoki iliyotoka bila mauzo ${ksh(data.unrecordedMinor)}.`)
+    data.cashShortMinor || data.unrecordedMinor || data.overnightMinor
+      ? tr(staff,
+        `To explain: cash short ${ksh(data.cashShortMinor)}, stock gone without a sale ${ksh(data.unrecordedMinor)}${data.overnightMinor ? `, gone overnight ${ksh(data.overnightMinor)}` : ""}.`,
+        `Ya kuelezea: upungufu wa pesa ${ksh(data.cashShortMinor)}, stoki iliyotoka bila mauzo ${ksh(data.unrecordedMinor)}${data.overnightMinor ? `, iliyopotea usiku ${ksh(data.overnightMinor)}` : ""}.`)
       : data.closedDays ? tr(staff, "Cash and stock matched on the closed days.", "Pesa na stoki zililingana siku zilizofungwa.") : "",
     data.missingCost.length ? tr(staff, `Profit leaves out ${data.missingCost.join(", ")}: their cost isn't set.`, `Faida haijumuishi ${data.missingCost.join(", ")}: gharama yake haijawekwa.`) : "",
   ].filter(Boolean).join("\n");
@@ -616,6 +633,7 @@ export const SHOP_INSTRUCTIONS = [
   "Prices come from the book: never invent an item, price, quantity or amount; ask if one is missing. A sale is paid cash, M-Pesa (with its code if they give one) or credit (with who owes it). Something not in the book can be a sale by its amount.",
   "An attendant sees only their own sales: never tell them the cash or stock the book expects (they count blind). Profit and the week are for managers and the owner.",
   "Online orders come into the book by themselves once confirmed: never record one again as a sale. An order paid on delivery is marked cash or M-Pesa at the close (or under Shop book → Sell in the dashboard).",
+  "Each morning count is checked against last night's (or what the book expected, if the day wasn't closed): anything less is \"gone overnight\", and the owner and managers are told at once. Never tell an attendant what last night's count was. The online menu's stock for an item linked in Set up follows the shelf, so Zaina stops offering it once it's gone.",
   "For the morning count or the close, tell them to send MORNING or CLOSE (ASUBUHI or FUNGA): I then ask one item at a time. Many write in Kiswahili or Sheng: answer in their language, in short simple words.",
 ].join("\n");
 

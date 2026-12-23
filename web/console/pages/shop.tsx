@@ -26,17 +26,18 @@ type SaleLine = { name: string; kind: string; unit: string; quantity: number; un
 type SaleRow = { id: string; soldAt: string; soldBy: string | null; soldByName: string | null; payment: Payment; channel: "counter" | "online"; orderReference: string | null; orderCancelled: boolean; mpesaCode: string | null; customer: string | null; totalMinor: number; voided: boolean; voidReason: string | null; lines: SaleLine[] };
 type MoveRow = { id: string; stockItemId: string; kind: "received" | "waste" | "own_use"; quantity: number; costMinor: number | null; paidFrom: string | null; supplier: string | null; note: string | null; recordedAt: string; recordedByName: string | null };
 type ExpenseRow = { id: string; category: string; amountMinor: number; paidFrom: string; note: string | null; recordedAt: string; recordedByName: string | null };
-type ItemReckoning = { id: string; name: string; unit: string; opening: number | null; received: number; waste: number; ownUse: number; closing: number | null; sold: number; expected: number | null; unrecorded: number | null; unrecordedMinor: number | null; low: boolean };
+type ItemReckoning = { id: string; name: string; unit: string; opening: number | null; received: number; waste: number; ownUse: number; closing: number | null; sold: number; expected: number | null; unrecorded: number | null; unrecordedMinor: number | null; lastNight: number | null; overnight: number | null; overnightMinor: number | null; onHand: number | null; low: boolean };
 type Reckoning = {
   items: ItemReckoning[];
   sales: { count: number; totalMinor: number; byPayment: Record<Payment, number>; byChannel: { counter: { count: number; totalMinor: number }; online: { count: number; totalMinor: number } }; byKind: Record<string, number>; byPerson: Record<string, { count: number; totalMinor: number }>; voided: { count: number; totalMinor: number }; priceChanged: number };
   cash: { floatMinor: number; salesMinor: number; expensesMinor: number; deliveriesMinor: number; expectedMinor: number; countedMinor: number | null; differenceMinor: number | null };
   mpesa: { expectedMinor: number; reportedMinor: number | null; differenceMinor: number | null };
   unrecordedMinor: number;
+  overnightMinor: number;
   toExplainMinor: number;
 };
 type DayBase = { day: string; closed: boolean; closedAt: string | null; closedByName: string | null; counts: { opening: Record<string, number>; closing: Record<string, number> }; sales: SaleRow[]; moves: MoveRow[]; expenses: ExpenseRow[] };
-type FullDay = DayBase & { full: true; reckoning: Reckoning; people: Record<string, string>; note: string | null };
+type FullDay = DayBase & { full: true; reckoning: Reckoning; people: Record<string, string>; note: string | null; lastNight: { day: string; counted: boolean } | null };
 type ToCollect = { id: string; orderReference: string | null; totalMinor: number; lines: Array<{ name: string; quantity: number; unit: string }> };
 type AttendantDay = DayBase & { full: false; toCollect: ToCollect[]; mine: { count: number; totalMinor: number; cashMinor: number; mpesaMinor: number; creditMinor: number } };
 type Day = FullDay | AttendantDay;
@@ -44,8 +45,8 @@ type Shop = { enabled: false } | { enabled: true; manager: boolean; today: strin
 type Period = {
   from: string; to: string; days: number; closedDays: number;
   items: Array<{ id: string; name: string; unit: string; bought: number; boughtMinor: number; unitCostMinor: number | null; out: number; salesMinor: number; costMinor: number | null; wasteMinor: number | null; grossMinor: number | null; perUnitMinor: number | null }>;
-  salesMinor: number; serviceSalesMinor: number; costMinor: number; wasteMinor: number; expensesMinor: number; expensesByCategory: Record<string, number>; boughtMinor: number; grossMinor: number; netMinor: number; missingCost: string[]; unrecordedMinor: number; cashShortMinor: number;
-  daily: Array<{ day: string; closed: boolean; salesMinor: number; onlineMinor: number; cashMinor: number; mpesaMinor: number; creditMinor: number; expensesMinor: number; unrecordedMinor: number; cashDifferenceMinor: number | null; mpesaDifferenceMinor: number | null; closedByName: string | null }>;
+  salesMinor: number; serviceSalesMinor: number; costMinor: number; wasteMinor: number; expensesMinor: number; expensesByCategory: Record<string, number>; boughtMinor: number; grossMinor: number; netMinor: number; missingCost: string[]; unrecordedMinor: number; overnightMinor: number; cashShortMinor: number;
+  daily: Array<{ day: string; closed: boolean; salesMinor: number; onlineMinor: number; cashMinor: number; mpesaMinor: number; creditMinor: number; expensesMinor: number; unrecordedMinor: number; overnightMinor: number; cashDifferenceMinor: number | null; mpesaDifferenceMinor: number | null; closedByName: string | null }>;
   byPerson: Record<string, { name: string; count: number; totalMinor: number; shortMinor: number }>;
 };
 
@@ -636,6 +637,7 @@ function DayFigures(props: { view: FullDay }) {
       <div className={`shop-figure${tone(r.mpesa.differenceMinor)}`}><span>M-Pesa</span><strong>{ksh(r.mpesa.expectedMinor)}</strong><em>{r.mpesa.reportedMinor === null ? "recorded sales" : `statement ${ksh(r.mpesa.reportedMinor)}: ${signed(r.mpesa.differenceMinor)}`}</em></div>
       <div className="shop-figure"><span>Credit</span><strong>{ksh(r.sales.byPayment.credit)}</strong><em>to collect</em></div>
       {r.sales.byChannel.online.count ? <div className="shop-figure" data-testid="shop-online-figure"><span>Online orders</span><strong>{ksh(r.sales.byChannel.online.totalMinor)}</strong><em>{[`${r.sales.byChannel.online.count} order${r.sales.byChannel.online.count === 1 ? "" : "s"}`, r.sales.byPayment.online ? `${ksh(r.sales.byPayment.online)} paid online` : "", r.sales.byPayment.on_delivery ? `${ksh(r.sales.byPayment.on_delivery)} to collect` : ""].filter(Boolean).join(" · ")}</em></div> : null}
+      {r.items.some((item) => (item.overnight ?? 0) > 0) ? <div className="shop-figure bad" data-testid="shop-overnight"><span>Gone overnight</span><strong>{ksh(r.overnightMinor)}</strong><em>{r.items.filter((item) => (item.overnight ?? 0) > 0).map((item) => `${item.name} ${amount(item.overnight)} ${item.unit}`).join(", ")} less this morning than {props.view.lastNight?.counted ? "last night's count" : "the book expected"}</em></div> : null}
       <div className={`shop-figure${r.unrecordedMinor > 0 ? " bad" : props.view.closed ? " good" : ""}`}><span>Stock without a sale</span><strong>{props.view.closed ? ksh(r.unrecordedMinor) : "—"}</strong><em>{props.view.closed ? "at selling price" : "known at the evening count"}</em></div>
     </div>
   );
@@ -649,12 +651,13 @@ function StockTable(props: { view: FullDay }) {
       <h2>Stock</h2>
       <div className="table-scroll">
         <table className="table">
-          <thead><tr><th>Item</th><th className="number">Morning</th><th className="number">In</th><th className="number">Waste</th><th className="number">Sold</th><th className="number">Should be left</th><th className="number">Counted</th><th className="number">Without a sale</th></tr></thead>
+          <thead><tr><th>Item</th><th className="number" title={props.view.lastNight ? `End of ${dayLabel(props.view.lastNight.day)}${props.view.lastNight.counted ? ", counted" : ", expected (not closed)"}` : undefined}>Last night</th><th className="number">Morning</th><th className="number">In</th><th className="number">Waste</th><th className="number">Sold</th><th className="number">Should be left</th><th className="number">Counted</th><th className="number">Without a sale</th></tr></thead>
           <tbody>
             {rows.map((row) => (
               <tr key={row.id}>
                 <td>{row.name} <span className="muted small">{row.unit}</span>{row.low ? <span className="chip warn">Low</span> : null}</td>
-                <td className="number">{row.opening === null ? <span className="chip warn">Not counted</span> : amount(row.opening)}</td>
+                <td className="number">{amount(row.lastNight)}</td>
+                <td className="number">{row.opening === null ? <span className="chip warn">Not counted</span> : amount(row.opening)}{(row.overnight ?? 0) > 0 ? <span className="shop-bad small block">{amount(row.overnight)} gone overnight</span> : null}</td>
                 <td className="number">{amount(row.received)}</td>
                 <td className="number">{amount(row.waste + row.ownUse)}</td>
                 <td className="number">{amount(row.sold)}</td>
@@ -712,7 +715,7 @@ function ReportTab(props: { businessId: string; today: string }) {
               <div className="shop-figure"><span>Expenses and waste</span><strong>{ksh(data.expensesMinor + data.wasteMinor)}</strong><em>waste {ksh(data.wasteMinor)}</em></div>
               <div className={`shop-figure ${data.netMinor < 0 ? "bad" : "good"}`}><span>{data.netMinor < 0 ? "Loss" : "Profit"}</span><strong>{ksh(Math.abs(data.netMinor))}</strong><em>gross {ksh(data.grossMinor)}</em></div>
               {data.closedDays ? (
-                <div className={`shop-figure${data.cashShortMinor + data.unrecordedMinor > 0 ? " bad" : " good"}`}><span>To explain</span><strong>{ksh(data.cashShortMinor + data.unrecordedMinor)}</strong><em>cash short {ksh(data.cashShortMinor)} · stock {ksh(data.unrecordedMinor)}</em></div>
+                <div className={`shop-figure${data.cashShortMinor + data.unrecordedMinor + data.overnightMinor > 0 ? " bad" : " good"}`}><span>To explain</span><strong>{ksh(data.cashShortMinor + data.unrecordedMinor + data.overnightMinor)}</strong><em>cash short {ksh(data.cashShortMinor)} · stock {ksh(data.unrecordedMinor)}{data.overnightMinor ? ` · overnight ${ksh(data.overnightMinor)}` : ""}</em></div>
               ) : <div className="shop-figure"><span>To explain</span><strong>—</strong><em>known once a day is closed</em></div>}
             </div>
             {data.missingCost.length ? <p className="message">Profit leaves out {data.missingCost.join(", ")}: add what {data.missingCost.length === 1 ? "it costs" : "they cost"} under Set up, or record deliveries with their cost.</p> : null}
@@ -743,9 +746,9 @@ function ReportTab(props: { businessId: string; today: string }) {
               <h2>Day by day</h2>
               <div className="table-scroll">
                 <table className="table">
-                  <thead><tr><th>Day</th><th className="number">Sales</th><th className="number">Online</th><th className="number">Cash</th><th className="number">M-Pesa</th><th className="number">Credit</th><th className="number">Paid out</th><th className="number">Cash check</th><th className="number">Stock without a sale</th></tr></thead>
+                  <thead><tr><th>Day</th><th className="number">Sales</th><th className="number">Online</th><th className="number">Cash</th><th className="number">M-Pesa</th><th className="number">Credit</th><th className="number">Paid out</th><th className="number">Cash check</th><th className="number">Stock without a sale</th><th className="number">Gone overnight</th></tr></thead>
                   <tbody>{data.daily.slice().reverse().map((row) => (
-                    <tr key={row.day}><td>{dayLabel(row.day)}{row.closed ? "" : <span className="chip warn">Open</span>}{row.closedByName ? <span className="muted small"> · {row.closedByName}</span> : null}</td><td className="number">{ksh(row.salesMinor)}</td><td className="number">{row.onlineMinor ? ksh(row.onlineMinor) : "—"}</td><td className="number">{ksh(row.cashMinor)}</td><td className="number">{ksh(row.mpesaMinor)}</td><td className="number">{ksh(row.creditMinor)}</td><td className="number">{ksh(row.expensesMinor)}</td><td className={`number${(row.cashDifferenceMinor ?? 0) < 0 ? " shop-bad" : ""}`}>{signed(row.cashDifferenceMinor)}</td><td className={`number${row.unrecordedMinor > 0 ? " shop-bad" : ""}`}>{row.closed ? ksh(row.unrecordedMinor) : "—"}</td></tr>
+                    <tr key={row.day}><td>{dayLabel(row.day)}{row.closed ? "" : <span className="chip warn">Open</span>}{row.closedByName ? <span className="muted small"> · {row.closedByName}</span> : null}</td><td className="number">{ksh(row.salesMinor)}</td><td className="number">{row.onlineMinor ? ksh(row.onlineMinor) : "—"}</td><td className="number">{ksh(row.cashMinor)}</td><td className="number">{ksh(row.mpesaMinor)}</td><td className="number">{ksh(row.creditMinor)}</td><td className="number">{ksh(row.expensesMinor)}</td><td className={`number${(row.cashDifferenceMinor ?? 0) < 0 ? " shop-bad" : ""}`}>{signed(row.cashDifferenceMinor)}</td><td className={`number${row.unrecordedMinor > 0 ? " shop-bad" : ""}`}>{row.closed ? ksh(row.unrecordedMinor) : "—"}</td><td className={`number${row.overnightMinor > 0 ? " shop-bad" : ""}`}>{row.overnightMinor ? ksh(row.overnightMinor) : "—"}</td></tr>
                   ))}</tbody>
                 </table>
               </div>

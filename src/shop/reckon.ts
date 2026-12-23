@@ -5,6 +5,10 @@
 //
 //   stock that left the shop  = opening + received − waste − own use − closing
 //   unrecorded                = what left − what the recorded sales used
+//   gone overnight            = last night's count − this morning's count (the shop
+//                               is shut: nothing should leave between the two)
+//   on hand now               = the evening count, else (this morning's count, else
+//                               last night's) + received − waste − own use − sold
 //   cash expected             = float + cash sales − cash expenses − deliveries paid in cash
 //   M-Pesa expected           = M-Pesa sales (online orders paid to the shop's own till too)
 //   online orders             = in the sales and the stock like any sale; paid through the
@@ -49,6 +53,8 @@ export type DayInput = {
   openingFloatMinor: number;
   cashCountedMinor: number | null;
   tillReportedMinor: number | null;
+  /** Each item at the end of the book's day before: its evening count, or what the book expected if it wasn't counted. */
+  lastNight?: Map<string, number>;
 };
 
 export type ItemReckoning = {
@@ -68,6 +74,13 @@ export type ItemReckoning = {
   unrecorded: number | null;
   /** The unrecorded stock at the price it sells for. */
   unrecordedMinor: number | null;
+  /** At the end of the day before (its count, or what it expected). */
+  lastNight: number | null;
+  /** Last night − this morning: what went while the shop was shut (negative: more was counted). */
+  overnight: number | null;
+  overnightMinor: number | null;
+  /** What should be on the shelf right now, with or without a morning count. */
+  onHand: number | null;
   low: boolean;
 };
 
@@ -89,6 +102,8 @@ export type DayReckoning = {
   mpesa: { expectedMinor: number; reportedMinor: number | null; differenceMinor: number | null };
   /** Stock that left without a sale, at its selling price (only what's missing, never what's over). */
   unrecordedMinor: number;
+  /** Stock gone overnight, at its selling price (only what's missing). */
+  overnightMinor: number;
   /** Everything the team should account for: unrecorded stock, plus cash and M-Pesa short. */
   toExplainMinor: number;
 };
@@ -119,11 +134,15 @@ export function reckonDay(input: DayInput): DayReckoning {
     const unrecorded = expected === null || closing === null ? null : qty(expected - closing);
     const price = sellingPriceOf(item.id, input.options);
     const unrecordedMinor = unrecorded === null || price === null ? null : Math.round(unrecorded * price);
-    const onShelf = closing ?? expected;
+    const lastNight = input.lastNight?.has(item.id) ? input.lastNight.get(item.id)! : null;
+    const overnight = lastNight === null || opening === null ? null : qty(lastNight - opening);
+    const start = opening ?? lastNight;
+    const onHand = closing ?? (start === null ? null : qty(start + received - waste - ownUse - sold));
     return {
       id: item.id, name: item.name, unit: item.unit,
       opening, received, waste, ownUse, closing, sold, expected, unrecorded, unrecordedMinor,
-      low: item.lowLevel !== null && onShelf !== null && onShelf <= item.lowLevel,
+      lastNight, overnight, overnightMinor: overnight === null || price === null ? null : Math.round(overnight * price), onHand,
+      low: item.lowLevel !== null && onHand !== null && onHand <= item.lowLevel,
     };
   });
 
@@ -154,6 +173,7 @@ export function reckonDay(input: DayInput): DayReckoning {
   const cashDifference = input.cashCountedMinor === null ? null : input.cashCountedMinor - cashExpected;
   const mpesaDifference = input.tillReportedMinor === null ? null : input.tillReportedMinor - byPayment.mpesa;
   const unrecordedMinor = items.reduce((total, item) => total + Math.max(0, item.unrecordedMinor ?? 0), 0);
+  const overnightMinor = items.reduce((total, item) => total + Math.max(0, item.overnightMinor ?? 0), 0);
 
   return {
     items,
@@ -167,7 +187,8 @@ export function reckonDay(input: DayInput): DayReckoning {
     cash: { floatMinor: input.openingFloatMinor, salesMinor: byPayment.cash, expensesMinor: cashExpenses, deliveriesMinor: cashDeliveries, expectedMinor: cashExpected, countedMinor: input.cashCountedMinor, differenceMinor: cashDifference },
     mpesa: { expectedMinor: byPayment.mpesa, reportedMinor: input.tillReportedMinor, differenceMinor: mpesaDifference },
     unrecordedMinor,
-    toExplainMinor: unrecordedMinor + Math.max(0, -(cashDifference ?? 0)) + Math.max(0, -(mpesaDifference ?? 0)),
+    overnightMinor,
+    toExplainMinor: unrecordedMinor + overnightMinor + Math.max(0, -(cashDifference ?? 0)) + Math.max(0, -(mpesaDifference ?? 0)),
   };
 }
 
@@ -210,6 +231,7 @@ export type PeriodProfit = {
   /** Items whose cost is unknown: their profit isn't counted until a cost is set. */
   missingCost: string[];
   unrecordedMinor: number;
+  overnightMinor: number;
   cashShortMinor: number;
 };
 
@@ -224,10 +246,11 @@ export function profitOf(items: StockItem[], days: Array<DayInput & { reckoning:
     const boughtMinor = priced.reduce((total, move) => total + (move.costMinor ?? 0), 0);
     const unitCostMinor = pricedQty > 0 ? boughtMinor / pricedQty : item.costMinor;
     // What left: a closed day with both counts says it exactly (sold and unrecorded); otherwise the sales.
+    // And what went overnight, before the day's morning count: it left too.
     const out = qty(days.reduce((total, day) => {
       const row = day.reckoning.items.find((entry) => entry.id === item.id);
       if (!row) return total;
-      return total + (day.closed && row.unrecorded !== null ? row.sold + row.unrecorded : row.sold);
+      return total + (day.closed && row.unrecorded !== null ? row.sold + row.unrecorded : row.sold) + Math.max(0, row.overnight ?? 0);
     }, 0));
     const wasted = qty(moves.filter((move) => move.stockItemId === item.id && (move.kind === "waste" || move.kind === "own_use")).reduce((total, move) => total + move.quantity, 0));
     const salesMinor = lines.filter((line) => line.stockItemId === item.id).reduce((total, line) => total + line.totalMinor, 0);
@@ -259,6 +282,7 @@ export function profitOf(items: StockItem[], days: Array<DayInput & { reckoning:
     netMinor: grossMinor - wasteMinor - expensesMinor,
     missingCost: itemProfits.filter((item) => item.unitCostMinor === null && (item.out > 0 || item.salesMinor > 0)).map((item) => item.name),
     unrecordedMinor: days.reduce((total, day) => total + day.reckoning.unrecordedMinor, 0),
+    overnightMinor: days.reduce((total, day) => total + day.reckoning.overnightMinor, 0),
     cashShortMinor: days.reduce((total, day) => total + Math.max(0, -(day.reckoning.cash.differenceMinor ?? 0)), 0),
   };
 }

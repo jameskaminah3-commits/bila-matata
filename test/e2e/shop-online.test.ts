@@ -2,7 +2,9 @@
 // the day's book by itself, takes its stock, and its money is counted where
 // it went: the till (paid by M-Pesa to it), neither drawer nor till (paid
 // online), or "to collect" (paid on delivery) until the team marks it in;
-// the close asks about each. A cancelled order leaves the book.
+// the close asks about each. A cancelled order leaves the book. And the
+// other way: the online menu's stock is the shelf's, and stock gone overnight
+// (last night's count against this morning's) is the owner's to know at once.
 
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
@@ -36,8 +38,8 @@ async function login(email: string) {
 }
 
 /** A customer orders through Zaina's chat; resolves with what the order tool said. */
-async function order(args: Record<string, unknown>): Promise<any> {
-  const opened = await fetch(`${BASE}/v1/sessions`, { method: "POST", headers: { "content-type": "application/json", origin: ORIGIN }, body: JSON.stringify({ business: "choma" }) });
+async function order(args: Record<string, unknown>, business = "choma", expectOk = true): Promise<any> {
+  const opened = await fetch(`${BASE}/v1/sessions`, { method: "POST", headers: { "content-type": "application/json", origin: ORIGIN }, body: JSON.stringify({ business }) });
   assert.equal(opened.status, 201);
   const chat = await opened.json() as { token: string };
   const say = async (message: string) => {
@@ -49,7 +51,7 @@ async function order(args: Record<string, unknown>): Promise<any> {
   await say("Hi, I'm Achieng Otieno, 0722 345 678. I'd like to order some meat.");
   const reply = await say(raw64("place_order", { name: "Achieng Otieno", phone: "0722 345 678", ...args }));
   const result = JSON.parse(reply.split("\n")[0].replace(/^(System|Tool) said: /, ""));
-  assert.equal(result.ok, true, reply);
+  if (expectOk) assert.equal(result.ok, true, reply);
   const link = /\n\nPay for your order here:\n(\S+)$/.exec(reply)?.[1];
   return { ...result, payment_link: link };
 }
@@ -81,7 +83,7 @@ async function whatsapp(from: string, body: string): Promise<string> {
 }
 
 before(async () => {
-  platform = await startPlatform({ port: PORT, env: { PUBLIC_BASE_URL: BASE, WHATSAPP_APP_SECRET: APP_SECRET, WHATSAPP_VERIFY_TOKEN: "verify-token-for-tests-666", WHATSAPP_BATCH_MS: "0", SHOP_ONLINE_INTERVAL_MS: "300" } });
+  platform = await startPlatform({ port: PORT, env: { PUBLIC_BASE_URL: BASE, WHATSAPP_APP_SECRET: APP_SECRET, WHATSAPP_VERIFY_TOKEN: "verify-token-for-tests-666", WHATSAPP_BATCH_MS: "0", SHOP_ONLINE_INTERVAL_MS: "300", RESEND_API_KEY: "re_scripted", ALERT_FROM_EMAIL: "alerts@example.com" } });
   api = apiFor(platform.base);
   platform.cli("create-staff.ts", ["--email", "ops@example.com", "--name", "Ops", "--platform-admin"], { STAFF_PASSWORD: PASSWORD });
   tokens.ops = await login("ops@example.com");
@@ -214,4 +216,61 @@ test("on WhatsApp: today shows the online orders; the close asks how each delive
   const late = await order({ items: [{ id: ids.Samosa, quantity: 1 }], fulfilment: "collection", pay_on_delivery: true });
   await eventually(async () => (await platform.db.query("select to_char(d.day, 'YYYY-MM-DD') as day from shop_sales s join shop_days d on d.id = s.day_id where s.order_reference = $1", [late.reference])).rows[0]?.day > today, "the late order on the next day");
   assert.equal((await day()).sales.some((entry: any) => entry.orderReference === late.reference), false);
+});
+
+test("the online menu's stock is the shelf's; stock gone overnight reaches the owner at once", async () => {
+  assert.equal((await api("POST", "/v1/platform/businesses", { id: "duka", name: "Duka la Nyama", tier: "full", business_type: "general", allowed_origins: [ORIGIN], owner: { email: "duka@example.com", name: "Bi Duka", password: PASSWORD } }, tokens.ops)).status, 201);
+  const owner = await login("duka@example.com");
+  const duka = (method: string, route: string, body?: unknown) => api(method, `/v1/staff/businesses/duka${route}`, body, owner);
+  assert.equal((await duka("PUT", "/capabilities", { enabled: ["orders"] })).status, 200);
+  const goatOnline = (await duka("POST", "/price-list", { name: "Goat 1 kg", price: "850", unit: "per kg" })).body;
+  const goatId = goatOnline.id ?? goatOnline.item?.id;
+  assert.equal((await duka("PUT", "/order-settings", { delivery: false, collection: true, collection_point: "The counter", pay_on_delivery: true })).status, 200);
+  assert.equal((await duka("PUT", "/payments/mpesa-manual", { type: "till", number: "5566779" })).status, 200);
+  assert.equal((await duka("PUT", "/shop/status", { enabled: true })).status, 200);
+  const day = (await duka("GET", "/shop")).body.today as string;
+  const yesterday = new Date(Date.parse(`${day}T12:00:00Z`) - 86_400_000).toISOString().slice(0, 10);
+  const goat = (await duka("POST", "/shop/items", { name: "Goat", unit: "kg", cost: 650 })).body.id;
+  assert.equal((await duka("POST", "/shop/options", { name: "Goat", kind: "retail", unit: "kg", price: 850, stock_item_id: goat, price_item_id: goatId })).status, 201);
+  const online = async () => (await platform.db.query("select stock_quantity from price_items where id = $1", [goatId])).rows[0].stock_quantity as number | null;
+  await duka("GET", "/shop");
+  assert.equal(await online(), null, "never counted: left as it was");
+  assert.equal((await duka("GET", "/price-list")).body.stock_from_book[0], goatId);
+
+  // Yesterday: 6 kg in the morning, none sold, 6 kg at the close.
+  assert.equal((await duka("PUT", `/shop/days/${yesterday}/counts`, { kind: "opening", counts: [{ item_id: goat, quantity: 6 }] })).status, 200);
+  assert.equal((await duka("POST", `/shop/days/${yesterday}/close`, { counts: [{ item_id: goat, quantity: 6 }], cash_counted: 0 })).status, 200);
+  await eventually(async () => (await online()) === 6, "before this morning's count, last night's 6 kg online");
+
+  // This morning: 5 kg. One went while the shop was shut.
+  const counted = await duka("PUT", `/shop/days/${day}/counts`, { kind: "opening", counts: [{ item_id: goat, quantity: 5 }] });
+  const row = counted.body.reckoning.items[0];
+  assert.deepEqual([row.lastNight, row.opening, row.overnight, row.overnightMinor, row.onHand], [6, 5, 1, 85_000, 5]);
+  assert.deepEqual(counted.body.lastNight, { day: yesterday, counted: true });
+  assert.equal(counted.body.reckoning.overnightMinor, 85_000);
+  const alert = await eventually(() => platform.log("emails").find((email: any) => /Stock gone overnight/.test(email.subject) && email.to.includes("duka@example.com")), "the owner's overnight alert");
+  assert.match(alert.text, /Goat 5 kg against 6, so 1 kg gone \(KSh 850\)/);
+  // Saving the same count again doesn't tell them twice.
+  await duka("PUT", `/shop/days/${day}/counts`, { kind: "opening", counts: [{ item_id: goat, quantity: 5 }] });
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  assert.equal(platform.log("emails").filter((email: any) => /Stock gone overnight/.test(email.subject) && email.to.includes("duka@example.com")).length, 1);
+  await eventually(async () => (await online()) === 5, "the online menu follows the morning count");
+
+  // 4.5 kg sold at the counter: half a kilo left, so not one more kilo online.
+  assert.equal((await duka("POST", `/shop/days/${day}/sales`, { payment: "cash", lines: [{ option_id: (await duka("GET", "/shop")).body.options[0].id, quantity: 4.5 }] })).status, 201);
+  await eventually(async () => (await online()) === 0, "sold out online");
+  const refused = await order({ items: [{ id: goatId, quantity: 1 }], fulfilment: "collection" }, "duka", false);
+  assert.equal(refused.error, "out_of_stock");
+
+  // A delivery: back online. An order waiting for payment holds its kilos until it's paid or lapses.
+  assert.equal((await duka("POST", `/shop/days/${day}/moves`, { kind: "received", item_id: goat, quantity: 10, paid_from: "owner" })).status, 201);
+  await eventually(async () => (await online()) === 10, "back after the delivery");
+  const waiting = await order({ items: [{ id: goatId, quantity: 3 }], fulfilment: "collection" }, "duka");
+  assert.equal(waiting.status, "waiting for payment");
+  await duka("GET", `/shop/days/${day}`);
+  assert.equal(await online(), 7, "10.5 on the shelf, 3 held");
+  // The week counts what went overnight as stock that left, and as something to explain.
+  const week = (await duka("GET", `/shop/period?from=${yesterday}&to=${day}`)).body;
+  assert.equal(week.overnightMinor, 85_000);
+  assert.equal(week.items[0].out, 1 + 4.5);
 });

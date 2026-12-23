@@ -177,6 +177,8 @@ export type DayView = {
   expenses: ExpenseView[];
   reckoning: DayReckoning;
   people: Record<string, string>;
+  /** The book's day before, that each item's "last night" comes from: counted at its close, or only expected. */
+  lastNight: { day: string; counted: boolean } | null;
 };
 
 async function peopleIn(client: pg.PoolClient, businessId: string): Promise<Record<string, string>> {
@@ -184,7 +186,20 @@ async function peopleIn(client: pg.PoolClient, businessId: string): Promise<Reco
   return Object.fromEntries(rows.map((row) => [row.id, row.name]));
 }
 
-async function dayRecords(client: pg.PoolClient, businessId: string, row: DayRow | null, catalog: Catalog, dayText: string, people: Record<string, string>): Promise<{ input: DayInput; view: DayView }> {
+/** The book's day before this one (the last with any record, within two weeks). */
+async function dayBefore(client: pg.PoolClient, businessId: string, day: string): Promise<DayRow | null> {
+  const { rows } = await client.query(`select ${DAY_COLUMNS} from shop_days where business_id = $1 and day < $2 and day >= $2::date - 14 order by day desc limit 1`, [businessId, day]);
+  return rows[0] ? toDay(rows[0]) : null;
+}
+
+/** Each item at the end of a day: its evening count, or what the book expected when it wasn't counted. */
+const nightOf = (view: DayView): Night => ({
+  day: view.day, closed: view.closed,
+  stock: new Map(view.reckoning.items.flatMap((item) => (item.onHand === null ? [] : [[item.id, item.onHand] as [string, number]]))),
+});
+type Night = { day: string; closed: boolean; stock: Map<string, number> };
+
+async function dayRecords(client: pg.PoolClient, businessId: string, row: DayRow | null, catalog: Catalog, dayText: string, people: Record<string, string>, night?: Night | null): Promise<{ input: DayInput; view: DayView }> {
   const empty = !row;
   const [counts, moves, sales, lines, expenses] = empty
     ? [{ rows: [] }, { rows: [] }, { rows: [] }, { rows: [] }, { rows: [] }] as Array<{ rows: any[] }>
@@ -222,6 +237,7 @@ async function dayRecords(client: pg.PoolClient, businessId: string, row: DayRow
     openingFloatMinor: row?.openingFloatMinor ?? 0,
     cashCountedMinor: row?.cashCountedMinor ?? null,
     tillReportedMinor: row?.tillReportedMinor ?? null,
+    lastNight: night?.stock,
   };
   const view: DayView = {
     day: dayText, exists: !empty, closed: !!row?.closedAt, closedAt: row?.closedAt ?? null, closedByName: row?.closedBy ? people[row.closedBy] ?? null : null, note: row?.note ?? null,
@@ -229,6 +245,7 @@ async function dayRecords(client: pg.PoolClient, businessId: string, row: DayRow
     sales: saleViews, moves: moveViews, expenses: expenseViews,
     reckoning: reckonDay(input),
     people,
+    lastNight: night ? { day: night.day, counted: night.closed } : null,
   };
   return { input, view };
 }
@@ -236,14 +253,16 @@ async function dayRecords(client: pg.PoolClient, businessId: string, row: DayRow
 export async function getDay(businessId: string, day: string): Promise<DayView> {
   return inBusiness(async (_db, client) => {
     const [catalog, row, people] = await Promise.all([catalogIn(client, businessId), findDay(client, businessId, day), peopleIn(client, businessId)]);
+    const before = await dayBefore(client, businessId, day);
+    const night = before ? nightOf((await dayRecords(client, businessId, before, catalog, before.day, people)).view) : null;
     if (!row) {
       // Before the first record, the float it will open with.
       const { rows } = await client.query("select opening_float_minor from shop_books where business_id = $1", [businessId]);
-      const view = (await dayRecords(client, businessId, null, catalog, day, people)).view;
+      const view = (await dayRecords(client, businessId, null, catalog, day, people, night)).view;
       const float = Number(rows[0]?.opening_float_minor ?? 0);
       return { ...view, reckoning: { ...view.reckoning, cash: { ...view.reckoning.cash, floatMinor: float, expectedMinor: float } } };
     }
-    return (await dayRecords(client, businessId, row, catalog, day, people)).view;
+    return (await dayRecords(client, businessId, row, catalog, day, people, night)).view;
   }, businessId);
 }
 
@@ -453,7 +472,7 @@ export async function reopenDay(businessId: string, day: string): Promise<{ ok: 
 export type PeriodView = ReturnType<typeof profitOf> & {
   from: string;
   to: string;
-  daily: Array<{ day: string; closed: boolean; salesMinor: number; onlineMinor: number; cashMinor: number; mpesaMinor: number; creditMinor: number; expensesMinor: number; unrecordedMinor: number; cashDifferenceMinor: number | null; mpesaDifferenceMinor: number | null; closedByName: string | null }>;
+  daily: Array<{ day: string; closed: boolean; salesMinor: number; onlineMinor: number; cashMinor: number; mpesaMinor: number; creditMinor: number; expensesMinor: number; unrecordedMinor: number; overnightMinor: number; cashDifferenceMinor: number | null; mpesaDifferenceMinor: number | null; closedByName: string | null }>;
   byPerson: Record<string, { name: string; count: number; totalMinor: number; shortMinor: number }>;
 };
 
@@ -462,10 +481,14 @@ export async function getPeriod(businessId: string, from: string, to: string): P
     const [catalog, people] = await Promise.all([catalogIn(client, businessId), peopleIn(client, businessId)]);
     const { rows } = await client.query(`select ${DAY_COLUMNS} from shop_days where business_id = $1 and day between $2 and $3 order by day`, [businessId, from, to]);
     const days = [];
+    // Each day's "last night" is the day before it in the book: the first one's is looked up.
+    const first = rows[0] ? await dayBefore(client, businessId, toDay(rows[0]).day) : null;
+    let night = first ? nightOf((await dayRecords(client, businessId, first, catalog, first.day, people)).view) : null;
     for (const raw of rows) {
       const row = toDay(raw);
-      const { input, view } = await dayRecords(client, businessId, row, catalog, row.day, people);
+      const { input, view } = await dayRecords(client, businessId, row, catalog, row.day, people, night);
       days.push({ ...input, reckoning: view.reckoning, view, row });
+      night = nightOf(view);
     }
     const profit = profitOf(catalog.items, days);
     const byPerson: PeriodView["byPerson"] = {};
@@ -489,7 +512,7 @@ export async function getPeriod(businessId: string, from: string, to: string): P
         salesMinor: day.reckoning.sales.totalMinor, onlineMinor: day.reckoning.sales.byChannel.online.totalMinor,
         cashMinor: day.reckoning.sales.byPayment.cash, mpesaMinor: day.reckoning.sales.byPayment.mpesa, creditMinor: day.reckoning.sales.byPayment.credit,
         expensesMinor: day.expenses.reduce((total, expense) => total + expense.amountMinor, 0),
-        unrecordedMinor: day.reckoning.unrecordedMinor,
+        unrecordedMinor: day.reckoning.unrecordedMinor, overnightMinor: day.reckoning.overnightMinor,
         cashDifferenceMinor: day.reckoning.cash.differenceMinor, mpesaDifferenceMinor: day.reckoning.mpesa.differenceMinor,
         closedByName: day.view.closedByName,
       })),
@@ -514,4 +537,13 @@ export async function settleOnline(businessId: string, saleId: string, payment: 
     await client.query("update shop_sales set payment = $3 where business_id = $1 and id = $2", [businessId, saleId, payment]);
     return { ok: true as const, reference: sale.order_reference, totalMinor: Number(sale.total_minor) };
   }, businessId);
+}
+
+/** The online menu's items whose stock follows the shop book (stock.ts): linked, with the book on. */
+export async function stockFromBook(businessId: string): Promise<string[]> {
+  return inBusiness(async (_db, client) => (await client.query(
+    `select o.price_item_id from shop_sell_options o join shop_books b on b.business_id = o.business_id
+     where o.business_id = $1 and b.enabled and o.price_item_id is not null and o.stock_item_id is not null and o.uses > 0`,
+    [businessId],
+  )).rows.map((row) => row.price_item_id as string), businessId);
 }

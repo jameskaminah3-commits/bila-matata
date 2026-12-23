@@ -46,6 +46,7 @@ import { getBusinessSettings, updateBusinessSettings } from "../businesses/setti
 import type { CatalogueFeed } from "../db/schema.ts";
 import { consumeLimits } from "../gateway/rate-limit.ts";
 import { refreshFeed } from "./feed.ts";
+import { stockFromBook } from "../shop/store.ts";
 import { checkItemPicture, ITEM_PICTURE_MAX_BYTES, readItemPicture, removeItemPicture, saveItemPicture } from "./images.ts";
 import { addPicture, listKeptPictures, readKeptPicture, restoreKeptPictures, useKeptPicture } from "./library.ts";
 import { readSectionPicture, removeSectionPicture, saveSectionPicture, sectionPictureUrls } from "./section-images.ts";
@@ -253,7 +254,8 @@ export function registerPriceListRoutes(app: Express, secret: string, engine?: E
   }));
 
   app.get(base, staff, requireBusinessRole("viewer"), handle(async (_req, res, businessId) => {
-    res.json({ items: (await listPriceItems(businessId)).map(publicPriceItem) });
+    // Items whose stock is what's on the shop book's shelf: the screen says so, and doesn't offer to type it.
+    res.json({ items: (await listPriceItems(businessId)).map(publicPriceItem), stock_from_book: await stockFromBook(businessId) });
   }));
 
   app.post(base, priceListBody, staff, requireBusinessRole("manager"), handle(async (req, res, businessId, userId) => {

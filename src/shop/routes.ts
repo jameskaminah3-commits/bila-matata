@@ -32,6 +32,7 @@ import type { Business } from "../db/schema.ts";
 import { getBusinessSettings } from "../businesses/settings.ts";
 import { defaultIndustry, type Industry } from "../engine/playbooks.ts";
 import { freshen } from "./online.ts";
+import { checkOvernight } from "./stock.ts";
 import {
   addDays, addExpense, dayRefusal, MAX_DAYS_BACK, addMove, closeDay, getBook, getCatalog, getDay, getPeriod, isDay, isId, localDay, recordSale, removeEntry, reopenDay, saveCounts, saveItem, saveOption, setBook, settleOnline, voidSale,
   type DayView, type ItemInput, type OptionInput, type Problem,
@@ -148,6 +149,8 @@ export function registerShopRoutes(app: Express, secret: string): void {
         const who = access(req);
         const book = await getBook(who.business.id);
         if (!book.enabled) return res.status(404).json({ error: "not_on", message: "The shop book isn't on for this business. Ask the Bila Matata team." });
+        // Once a change is saved: the online menu's stock follows the shelf (stock.ts).
+        if (req.method !== "GET") res.on("finish", () => { if (res.statusCode < 400) void freshen(who.business); });
         await fn(req, res, who);
       } catch (error) {
         next(error);
@@ -264,6 +267,8 @@ export function registerShopRoutes(app: Express, secret: string): void {
     if (typeof counts === "string") return res.status(400).json({ error: "invalid_counts", message: counts });
     const saved = await saveCounts(who.business.id, day, kind, counts, who.userId, who.manager);
     if (!saved.ok) return send(res, saved);
+    // Less this morning than last night: the owner hears at once.
+    if (kind === "opening") await checkOvernight(who.business, day, staffOf(req).user.name);
     res.json(await dayFor(who, day));
   }));
 

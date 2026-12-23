@@ -159,3 +159,36 @@ test("an online order's payment, as the book counts it", () => {
   assert.deepEqual(paymentOf([{ method: "paystack", amount: 90_000, code: null }, { method: "mpesa_code", amount: 10_000, code: "QK12ABC34D" }]), { payment: "online", code: null });
   assert.deepEqual(paymentOf([{ method: "cash", amount: 1_000, code: null }]), { payment: "cash", code: null });
 });
+
+test("overnight: last night's count against this morning's; before a count, what's on hand comes from last night", () => {
+  const input = butchersDay();
+  input.lastNight = new Map([["beef", 43.5], ["goat", 18]]);
+  const day = reckonDay(input);
+  const beefRow = day.items.find((item) => item.id === "beef")!;
+  assert.deepEqual([beefRow.lastNight, beefRow.overnight, beefRow.overnightMinor], [43.5, 1.5, 1.5 * 75_000]);
+  assert.equal(day.items.find((item) => item.id === "goat")!.overnight, 0);
+  assert.equal(day.overnightMinor, 112_500);
+  assert.equal(day.toExplainMinor, reckonDay(butchersDay()).toExplainMinor + 112_500);
+  assert.equal(beefRow.onHand, 12.5, "counted at the close: the count");
+
+  const morning = butchersDay();
+  morning.lastNight = new Map([["beef", 40]]);
+  morning.opening = new Map();
+  morning.closing = new Map();
+  morning.closed = false;
+  const early = reckonDay(morning).items.find((item) => item.id === "beef")!;
+  // 40 + 30 received − 1.5 waste − 52 sold (20 retail, 30 wholesale, 2 in the fry; the voided kilo doesn't count).
+  assert.deepEqual([early.overnight, early.expected, early.onHand], [null, null, qty(40 + 30 - 1.5 - 20 - 30 - 2)]);
+});
+
+test("profit counts what went overnight as stock that left", () => {
+  const plainDay = { ...butchersDay(), reckoning: reckonDay(butchersDay()) };
+  const withNight = butchersDay();
+  withNight.lastNight = new Map([["beef", 43.5]]);
+  const nightDay = { ...withNight, reckoning: reckonDay(withNight) };
+  const plain = profitOf([beef, goat], [plainDay]);
+  const night = profitOf([beef, goat], [nightDay]);
+  assert.equal(night.items[0].out, plain.items[0].out + 1.5);
+  assert.equal(night.costMinor, plain.costMinor + 1.5 * 55_000);
+  assert.equal(night.overnightMinor, 112_500);
+});

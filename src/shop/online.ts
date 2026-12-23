@@ -24,6 +24,7 @@ import { inBusiness } from "../db/tenant.ts";
 import { everyBusiness } from "../businesses/registry.ts";
 import { ksh, tell } from "./notify.ts";
 import { paymentOf } from "./reckon.ts";
+import { pushStock } from "./stock.ts";
 import { addDays, getBook, openDay } from "./store.ts";
 
 type OrderLine = { itemId: string; name: string; quantity: number; unitMinor: number; lineTotalMinor: number | null };
@@ -168,6 +169,7 @@ export async function syncAllOnline(): Promise<number> {
     if (!on.has(business.id)) continue;
     try {
       added += await syncOnline(business);
+      await pushStock(business);
     } catch (error) {
       console.error(`[shop] ${business.id} online orders:`, error);
     }
@@ -175,7 +177,13 @@ export async function syncAllOnline(): Promise<number> {
   return added;
 }
 
-/** Before the book is read: never let a look at today miss an order. */
+/** Before the book is read, and after it changes: every order in it, and the online menu's stock from the shelf. */
 export async function freshen(business: Business): Promise<void> {
-  await syncOnline(business).catch((error) => console.error(`[shop] ${business.id} online orders:`, error));
+  try {
+    if (!(await getBook(business.id)).enabled) return;
+    await syncOnline(business);
+    await pushStock(business);
+  } catch (error) {
+    console.error(`[shop] ${business.id} online orders and stock:`, error);
+  }
 }

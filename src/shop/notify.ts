@@ -35,6 +35,8 @@ export function closingSummary(view: DayView): { summary: string; anything: bool
   if (cash !== null) parts.push(cash === 0 ? "Cash matches." : cash < 0 ? `Cash short ${ksh(-cash)}.` : `Cash over ${ksh(cash)}.`);
   const mpesa = r.mpesa.differenceMinor;
   if (mpesa !== null && mpesa !== 0) parts.push(mpesa < 0 ? `M-Pesa short ${ksh(-mpesa)}.` : `M-Pesa over ${ksh(mpesa)}.`);
+  const overnight = r.items.filter((item) => (item.overnight ?? 0) > 0);
+  if (overnight.length) parts.push(`Gone overnight, before the morning count: ${overnight.map((item) => `${item.name} ${amount(item.overnight!)} ${item.unit}${item.overnightMinor ? ` (${ksh(item.overnightMinor)})` : ""}`).join(", ")}.`);
   const missing = r.items.filter((item) => (item.unrecorded ?? 0) > 0);
   if (missing.length) parts.push(`Stock gone without a sale: ${missing.map((item) => `${item.name} ${amount(item.unrecorded!)} ${item.unit}${item.unrecordedMinor ? ` (${ksh(item.unrecordedMinor)})` : ""}`).join(", ")}.`);
   const noMorning = r.items.filter((item) => item.opening === null).map((item) => item.name);
@@ -46,7 +48,7 @@ export function closingSummary(view: DayView): { summary: string; anything: bool
   return { summary: parts.join(" "), anything: r.toExplainMinor > 0 };
 }
 
-export function tell(business: Business, event: { what: "closed" | "voided" | "not_closed"; day: string; summary: string; urgent: boolean }) {
+export function tell(business: Business, event: { what: "closed" | "voided" | "not_closed" | "overnight"; day: string; summary: string; urgent: boolean }) {
   void alertTeam(business, { kind: "shop", ...event }).catch((error) => console.error(`[shop] ${business.id} alert failed:`, error));
 }
 
