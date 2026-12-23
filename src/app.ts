@@ -29,6 +29,7 @@ import type { EngineOptions } from "./engine/agent.ts";
 import { normalizeOrigin } from "./gateway/origin.ts";
 import { KNOWLEDGE_PATH, registerKnowledgeRoutes } from "./knowledge/routes.ts";
 import { registerShopRoutes } from "./shop/routes.ts";
+import { remindOpenDays } from "./shop/reminders.ts";
 import { PRICE_LIST_PATH, registerPriceListRoutes } from "./prices/routes.ts";
 import { pruneRateLimitCounters } from "./gateway/rate-limit.ts";
 import { registerGatewayRoutes } from "./gateway/routes.ts";
@@ -420,6 +421,11 @@ export async function startServer(config: PlatformConfig): Promise<{ server: Ser
     ...(whatsapp ? [every("whatsapp", Number(process.env.WHATSAPP_SWEEP_INTERVAL_MS ?? "") || 5_000, () => sweepWhatsapp(whatsapp))] : []),
     // The free reminder to reply ON, before a team member's free 24 hours of WhatsApp alerts run out.
     ...(whatsapp ? [every("whatsapp alert reminders", Number(process.env.ALERT_REMINDER_INTERVAL_MS ?? "") || 5 * 60_000, () => sweepAlertWindows())] : []),
+    // A shop book day left open past its reminder time: the owner hears, the attendant is nudged.
+    every("shop reminders", Number(process.env.SHOP_REMINDER_INTERVAL_MS ?? "") || 10 * 60_000, async () => {
+      const reminded = await remindOpenDays(whatsapp ?? null);
+      if (reminded) console.log(`[platform] reminded ${reminded} shop(s) to close the day`);
+    }),
     // Busy times from connected calendars and iCal links in; confirmed bookings out to Google Calendar.
     every("calendars", Number(process.env.CALENDAR_SYNC_INTERVAL_MS ?? "") || 10 * 60_000, () => syncAllCalendars()),
     // Callbacks customers asked for: the team is reminded when one is due.

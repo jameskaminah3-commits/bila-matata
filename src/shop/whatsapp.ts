@@ -3,19 +3,26 @@
 // The shop book from WhatsApp, for the team members whose numbers are linked
 // (src/owner/assistant.ts): the owner and the attendants write to the
 // business's own WhatsApp number, as they already do to change a price.
+// Made for the counter: short messages, one question at a time, buttons to
+// tap, and replies in Kiswahili or English.
 //
-//   MENU                 WhatsApp's own list: today's sales, how to send a sale,
-//                        the morning count, the close, the week (managers)…
+//   MENU · MENYU         WhatsApp's own list: today's sales, record a sale, the
+//                        morning count, the close, the week (managers), Kiswahili/English
 //   beef 2 cash, …       the counter's short messages, read without the model
 //                        (words.ts); anything else, Zaina reads (the shop tools here)
+//   close · funga        alone: one question at a time ("How much Beef is left?" → 12),
+//   morning · asubuhi    then the whole entry to confirm
+//   today · leo · mauzo  the day so far, free
 //   YES / NO             a tap on WhatsApp's own buttons: the entry is saved only then,
 //                        by the server, with the same rules as the dashboard
 //
 // Attendants count blind here too: their own sales, never the cash or stock
-// the book expects. The day's close reaches the owner as an alert (notify.ts).
+// the book expects. The day's close reaches the owner as an alert (notify.ts),
+// and so does a day left open past its reminder time (reminders.ts).
 
 import { Type, type FunctionDeclaration } from "@google/genai";
 import type { Business } from "../db/schema.ts";
+import { inBusiness } from "../db/tenant.ts";
 import type { Prepared } from "../owner/changes.ts";
 import { ROLE_RANK } from "../staff/auth.ts";
 import { amount, closingSummary, ksh, tell } from "./notify.ts";
@@ -24,14 +31,19 @@ import {
   addDays, addExpense, addMove, closeDay, dayRefusal, getBook, getCatalog, getDay, getPeriod, localDay, onlineOrders, recordSale, saveCounts, saveItem, saveOption, voidSale,
   type Catalog, type DayView,
 } from "./store.ts";
-import { findItem, findOption, readShopMessage, type Parsed, type ParsedLine } from "./words.ts";
+import { findItem, findOption, normalize, readNumber, readShopMessage, type Parsed, type ParsedLine } from "./words.ts";
 
-export type ShopStaff = { userId: string; name: string; role: string };
+export type Lang = "en" | "sw";
+export type ShopStaff = { userId: string; name: string; role: string; lang?: Lang | null };
 const rank = (staff: ShopStaff) => ROLE_RANK[staff.role as keyof typeof ROLE_RANK] ?? 0;
 const isManager = (staff: ShopStaff) => rank(staff) >= ROLE_RANK.manager;
-const label = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+/** English or Kiswahili, as this person chose. */
+const tr = (staff: ShopStaff, en: string, sw: string) => (staff.lang === "sw" ? sw : en);
+const label = (day: string, staff?: ShopStaff) => new Date(`${day}T12:00:00Z`).toLocaleDateString(staff?.lang === "sw" ? "sw" : "en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const refuse = (error: string, message: string): Prepared => ({ ok: false, error, message });
-const paidLabel = (payment: string, code: string | null, customer: string | null) => (payment === "mpesa" ? `M-Pesa${code ? ` ${code}` : ""}` : payment === "credit" ? `on credit to ${customer}` : "cash");
+const paidLabel = (staff: ShopStaff, payment: string, code: string | null, customer: string | null) =>
+  payment === "mpesa" ? `M-Pesa${code ? ` ${code}` : ""}` : payment === "credit" ? tr(staff, `on credit to ${customer}`, `deni kwa ${customer}`) : tr(staff, "cash", "taslimu");
+const sales = (staff: ShopStaff, count: number) => tr(staff, `from ${count}`, `(mauzo ${count})`);
 
 /** The shop book, for this person on WhatsApp: on, and they're an attendant or above. */
 export async function shopFor(business: Business, staff: ShopStaff): Promise<Catalog | null> {
@@ -39,6 +51,25 @@ export async function shopFor(business: Business, staff: ShopStaff): Promise<Cat
   if (!(await getBook(business.id)).enabled) return null;
   return getCatalog(business.id);
 }
+
+/** Kiswahili or English, kept with their linked number. */
+export async function setLanguage(businessId: string, userId: string, lang: Lang): Promise<void> {
+  await inBusiness((_db, client) => client.query("update staff_whatsapp set language = $3 where business_id = $1 and user_id = $2", [businessId, userId, lang]), businessId);
+}
+
+// What the book's own refusals say, in Kiswahili (the dashboard's words otherwise).
+const SWAHILI_PROBLEMS: Record<string, string> = {
+  mpesa_code_used: "code hiyo ya M-Pesa tayari iko kwenye mauzo mengine.",
+  day_closed: "siku hiyo imeshafungwa. Meneja anaweza kuifungua tena.",
+  opening_locked: "mauzo yameshaanza, kwa hivyo hesabu ya asubuhi haiwezi kubadilishwa. Mwambie meneja.",
+  counts_missing: "hesabu kila bidhaa iliyobaki kwanza.",
+  price_fixed: "bei ya bidhaa hii haibadiliki.",
+  already_voided: "mauzo hayo yameshafutwa.",
+  not_yours: "unaweza kufuta mauzo yako tu.",
+  invalid_option: "bidhaa hiyo haipo kwenye daftari.",
+};
+const problemText = (staff: ShopStaff, problem: { error?: string; message: string }) =>
+  staff.lang === "sw" && problem.error && SWAHILI_PROBLEMS[problem.error] ? SWAHILI_PROBLEMS[problem.error] : problem.message;
 
 // ── Preparing an entry (saved on YES) ─────────────────────────────────
 
@@ -52,10 +83,12 @@ async function dayFor(business: Business, closing: boolean): Promise<string> {
   return today;
 }
 
-const itemName = (catalog: Catalog, id: string) => catalog.items.find((item) => item.id === id);
+const itemOf = (catalog: Catalog, id: string) => catalog.items.find((item) => item.id === id);
+const countsText = (catalog: Catalog, counts: Array<{ itemId: string; quantity: number }>) =>
+  counts.map((count) => `${itemOf(catalog, count.itemId)?.name} ${amount(count.quantity)} ${itemOf(catalog, count.itemId)?.unit}`).join(", ");
 
-export async function prepareShop(business: Business, staff: ShopStaff, parsed: Parsed, catalog: Catalog): Promise<Prepared> {
-  const day = await dayFor(business, parsed.kind === "close");
+export async function prepareShop(business: Business, staff: ShopStaff, parsed: Exclude<Parsed, { kind: "guide" }>, catalog: Catalog, dayGiven?: string): Promise<Prepared> {
+  const day = dayGiven ?? await dayFor(business, parsed.kind === "close");
   const kind = "shop" as const;
   switch (parsed.kind) {
     case "sale": {
@@ -68,18 +101,20 @@ export async function prepareShop(business: Business, staff: ShopStaff, parsed: 
           continue;
         }
         const option = catalog.options.find((entry) => entry.id === line.optionId && entry.active);
-        if (!option) return refuse("not_in_book", "That isn't for sale in the shop book.");
-        if (line.unitPriceMinor !== undefined && !option.priceOpen) return refuse("price_fixed", `${option.name} sells at its set price, ${ksh(option.priceMinor)} per ${option.unit}.`);
+        if (!option) return refuse("not_in_book", tr(staff, "That isn't for sale in the shop book.", "Hicho hakiuzwi kwenye daftari la duka."));
+        if (line.unitPriceMinor !== undefined && !option.priceOpen) return refuse("price_fixed", tr(staff, `${option.name} sells at its set price, ${ksh(option.priceMinor)} per ${option.unit}.`, `${option.name} inauzwa kwa bei yake, ${ksh(option.priceMinor)} kwa ${option.unit}.`));
         const price = priceLine(option, line);
-        if (!price) return refuse("invalid_quantity", `How much ${option.name}?`);
+        if (!price) return refuse("invalid_quantity", tr(staff, `How much ${option.name}?`, `${option.name} ngapi?`));
         total += price.totalMinor;
         parts.push(`${option.name} ${amount(price.quantity)} ${option.unit} × ${ksh(price.unitPriceMinor)} = ${ksh(price.totalMinor)}`);
       }
-      if (parsed.payment === "credit" && !parsed.customer) return refuse("customer_required", "Who owes it? A sale on credit needs their name.");
+      if (parsed.payment === "credit" && !parsed.customer) return refuse("customer_required", tr(staff, "Who owes it? A sale on credit needs their name.", "Nani anadaiwa? Mauzo ya deni yanahitaji jina lake."));
       return {
         ok: true, kind,
         payload: { action: "sale", day, lines: parsed.lines, payment: parsed.payment, mpesaCode: parsed.mpesaCode, customer: parsed.customer },
-        summary: `Sale: ${parts.join("; ")}.\nTotal ${ksh(total)}, ${paidLabel(parsed.payment, parsed.mpesaCode, parsed.customer)}.`,
+        summary: tr(staff,
+          `Sale: ${parts.join("; ")}.\nTotal ${ksh(total)}, ${paidLabel(staff, parsed.payment, parsed.mpesaCode, parsed.customer)}.`,
+          `Mauzo: ${parts.join("; ")}.\nJumla ${ksh(total)}, ${paidLabel(staff, parsed.payment, parsed.mpesaCode, parsed.customer)}.`),
       };
     }
     case "counts": {
@@ -87,51 +122,63 @@ export async function prepareShop(business: Business, staff: ShopStaff, parsed: 
       return {
         ok: true, kind,
         payload: { action: "counts", day, which: "opening", counts: parsed.counts },
-        summary: `Morning count, ${label(day)}: ${parsed.counts.map((count) => `${itemName(catalog, count.itemId)?.name} ${amount(count.quantity)} ${itemName(catalog, count.itemId)?.unit}`).join(", ")}.${missing.length ? `\nNot counted yet: ${missing.join(", ")}.` : ""}`,
+        summary: tr(staff,
+          `Morning count, ${label(day, staff)}: ${countsText(catalog, parsed.counts)}.${missing.length ? `\nNot counted yet: ${missing.join(", ")}.` : ""}`,
+          `Hesabu ya asubuhi, ${label(day, staff)}: ${countsText(catalog, parsed.counts)}.${missing.length ? `\nBado haijahesabiwa: ${missing.join(", ")}.` : ""}`),
       };
     }
     case "close": {
-      if (parsed.cashMinor === null) return refuse("cash_required", "Count the cash in the drawer, the float too, and send it with the close: \"close beef 12 goat 6 cash 17700\".");
+      if (parsed.cashMinor === null) return refuse("cash_required", tr(staff, "How much cash is in the drawer? Send CLOSE and I'll ask you step by step.", "Pesa taslimu kwenye droo ni ngapi? Tuma FUNGA nikuulize hatua kwa hatua."));
       const view = await getDay(business.id, day);
       const missing = catalog.items.filter((item) => item.active && !parsed.counts.some((count) => count.itemId === item.id) && view.counts.closing[item.id] === undefined).map((item) => item.name);
-      if (missing.length) return refuse("counts_missing", `Count what's left of ${missing.join(", ")} too, then send the close again.`);
+      if (missing.length) return refuse("counts_missing", tr(staff, `Count what's left of ${missing.join(", ")} too, then send the close again.`, `Hesabu pia kilichobaki cha ${missing.join(", ")}, kisha tuma tena.`));
+      const left = parsed.counts.length ? countsText(catalog, parsed.counts) : "";
       return {
         ok: true, kind,
         payload: { action: "close", day, counts: parsed.counts, cashMinor: parsed.cashMinor, tillMinor: parsed.tillMinor },
-        summary: `Close ${label(day)}:\n${parsed.counts.length ? `Left: ${parsed.counts.map((count) => `${itemName(catalog, count.itemId)?.name} ${amount(count.quantity)} ${itemName(catalog, count.itemId)?.unit}`).join(", ")}.\n` : ""}Cash in the drawer ${ksh(parsed.cashMinor)}${parsed.tillMinor !== null ? `, M-Pesa statement ${ksh(parsed.tillMinor)}` : ""}.\nOnce closed, only a manager can reopen it.`,
+        summary: tr(staff,
+          `Close ${label(day, staff)}:\n${left ? `Left: ${left}.\n` : ""}Cash in the drawer ${ksh(parsed.cashMinor)}${parsed.tillMinor !== null ? `, M-Pesa statement ${ksh(parsed.tillMinor)}` : ""}.\nOnce closed, only a manager can reopen it.`,
+          `Kufunga ${label(day, staff)}:\n${left ? `Iliyobaki: ${left}.\n` : ""}Pesa taslimu kwenye droo ${ksh(parsed.cashMinor)}${parsed.tillMinor !== null ? `, taarifa ya M-Pesa ${ksh(parsed.tillMinor)}` : ""}.\nIkishafungwa, ni meneja tu anaweza kuifungua tena.`),
       };
     }
     case "move": {
-      const item = itemName(catalog, parsed.itemId);
-      if (!item) return refuse("not_in_book", "That item isn't in the shop book.");
-      const what = parsed.move === "received" ? "Delivery in" : parsed.move === "waste" ? "Waste" : "Own use";
+      const item = itemOf(catalog, parsed.itemId);
+      if (!item) return refuse("not_in_book", tr(staff, "That item isn't in the shop book.", "Bidhaa hiyo haipo kwenye daftari la duka."));
+      const what = parsed.move === "received" ? tr(staff, "Delivery in", "Mzigo umeingia") : parsed.move === "waste" ? tr(staff, "Waste", "Iliyoharibika") : tr(staff, "Own use", "Matumizi ya ndani");
+      const paid = parsed.paidFrom === "cash" ? tr(staff, " from the drawer", " kutoka droo") : parsed.paidFrom === "mpesa" ? tr(staff, " by M-Pesa", " kwa M-Pesa") : parsed.paidFrom === "credit" ? tr(staff, " on credit", " kwa deni") : tr(staff, " paid by the owner", " imelipwa na mwenye duka");
       return {
         ok: true, kind,
         payload: { action: "move", day, move: parsed.move, itemId: parsed.itemId, quantity: parsed.quantity, costMinor: parsed.costMinor, paidFrom: parsed.paidFrom },
-        summary: `${what}: ${item.name} ${amount(parsed.quantity)} ${item.unit}${parsed.costMinor ? `, cost ${ksh(parsed.costMinor)}${parsed.paidFrom === "cash" ? " from the drawer" : parsed.paidFrom === "mpesa" ? " by M-Pesa" : parsed.paidFrom === "credit" ? " on credit" : " paid by the owner"}` : ""}.`,
+        summary: `${what}: ${item.name} ${amount(parsed.quantity)} ${item.unit}${parsed.costMinor ? `, ${tr(staff, "cost", "gharama")} ${ksh(parsed.costMinor)}${paid}` : ""}.`,
       };
     }
-    case "expense":
+    case "expense": {
+      const from = parsed.paidFrom === "cash" ? tr(staff, "from the drawer", "kutoka droo") : parsed.paidFrom === "mpesa" ? tr(staff, "by M-Pesa", "kwa M-Pesa") : tr(staff, "paid by the owner", "imelipwa na mwenye duka");
       return {
         ok: true, kind,
         payload: { action: "expense", day, category: parsed.category, amountMinor: parsed.amountMinor, paidFrom: parsed.paidFrom },
-        summary: `Money out: ${parsed.category} ${ksh(parsed.amountMinor)}, ${parsed.paidFrom === "cash" ? "from the drawer" : parsed.paidFrom === "mpesa" ? "by M-Pesa" : "paid by the owner"}.`,
+        summary: `${tr(staff, "Money out", "Pesa iliyotoka")}: ${parsed.category} ${ksh(parsed.amountMinor)}, ${from}.`,
       };
+    }
     case "cancel_last": {
       const view = await getDay(business.id, day);
       const sale = view.sales.find((entry) => entry.soldBy === staff.userId && !entry.voided);
-      if (!sale) return refuse("no_sale", "You have no sale today to cancel.");
+      if (!sale) return refuse("no_sale", tr(staff, "You have no sale today to cancel.", "Huna mauzo leo ya kufuta."));
+      const at = sale.soldAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: business.timeZone });
+      const what = `${sale.lines.map((line) => `${line.name} ${amount(line.quantity)} ${line.unit}`).join(", ")}, ${ksh(sale.totalMinor)} (${paidLabel(staff, sale.payment, sale.mpesaCode, sale.customer)})`;
       return {
         ok: true, kind,
         payload: { action: "cancel", day, saleId: sale.id, reason: parsed.reason },
-        summary: `Cancel your sale at ${sale.soldAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: business.timeZone })}: ${sale.lines.map((line) => `${line.name} ${amount(line.quantity)} ${line.unit}`).join(", ")}, ${ksh(sale.totalMinor)} (${paidLabel(sale.payment, sale.mpesaCode, sale.customer)}).\nWhy: ${parsed.reason}. The owner is told.`,
+        summary: tr(staff,
+          `Cancel your sale at ${at}: ${what}.\nWhy: ${parsed.reason}. The owner is told.`,
+          `Futa mauzo yako ya saa ${at}: ${what}.\nSababu: ${parsed.reason}. Mwenye duka ataambiwa.`),
       };
     }
   }
 }
 
 /** A new item and its way of selling it, from WhatsApp (managers): what a small trader needs to start. */
-async function prepareItem(business: Business, args: any, catalog: Catalog): Promise<Prepared> {
+async function prepareItem(staff: ShopStaff, args: any, catalog: Catalog): Promise<Prepared> {
   const name = typeof args?.name === "string" ? args.name.replace(/\s+/g, " ").trim().slice(0, 80) : "";
   const unit = typeof args?.unit === "string" && args.unit.trim() ? args.unit.trim().toLowerCase().slice(0, 16) : "piece";
   const price = Number(args?.price);
@@ -143,24 +190,122 @@ async function prepareItem(business: Business, args: any, catalog: Catalog): Pro
   return {
     ok: true, kind: "shop",
     payload: { action: "item", name, unit, priceMinor: Math.round(price * 100), costMinor: cost === null ? null : Math.round(cost * 100), sellKind: kind },
-    summary: `Add to the shop book: ${name}, counted and sold by the ${unit}, at ${ksh(Math.round(price * 100))} per ${unit}${cost !== null ? ` (costs you ${ksh(Math.round(cost * 100))})` : ""}.`,
+    summary: tr(staff,
+      `Add to the shop book: ${name}, counted and sold by the ${unit}, at ${ksh(Math.round(price * 100))} per ${unit}${cost !== null ? ` (costs you ${ksh(Math.round(cost * 100))})` : ""}.`,
+      `Ongeza kwenye daftari: ${name}, inahesabiwa na kuuzwa kwa ${unit}, bei ${ksh(Math.round(price * 100))} kwa ${unit}${cost !== null ? ` (inakugharimu ${ksh(Math.round(cost * 100))})` : ""}.`),
   };
 }
+
+// ── One question at a time: the morning count and the close ───────────
+
+type Guide = {
+  action: "guide"; flow: "opening" | "close"; day: string; total: number;
+  queue: string[]; counts: Array<{ itemId: string; quantity: number }>;
+  cashMinor: number | null; tillMinor: number | null; askTill: boolean;
+};
+export type GuideStep =
+  | { kind: "ask"; prepared: Extract<Prepared, { ok: true }>; buttons?: Array<{ id: string; title: string }> }
+  | { kind: "done"; prepared: Prepared };
+
+const SKIP = /^(skip|ruka|sina|sijui|no statement)$/;
+
+function question(staff: ShopStaff, guide: Guide, catalog: Catalog): GuideStep {
+  const title = guide.flow === "opening" ? tr(staff, "Morning count", "Hesabu ya asubuhi") : tr(staff, `Closing ${label(guide.day, staff)}`, `Kufunga ${label(guide.day, staff)}`);
+  const save = (summary: string, buttons?: Array<{ id: string; title: string }>): GuideStep => ({ kind: "ask", prepared: { ok: true, kind: "shop", payload: guide, summary }, buttons });
+  if (guide.queue.length) {
+    const item = itemOf(catalog, guide.queue[0])!;
+    const step = guide.total - guide.queue.length + 1;
+    return save(tr(staff,
+      `${title} (${step} of ${guide.total})\nHow much ${item.name} ${guide.flow === "opening" ? "do you have" : "is left"}, in ${item.unit}?\nSend a number, like 12 or 0.5. Send 0 if there's none.`,
+      `${title} (${step} kati ya ${guide.total})\n${item.name} ${guide.flow === "opening" ? "iko" : "imebaki"} ${item.unit} ngapi?\nTuma namba, kama 12 au 0.5. Tuma 0 kama hakuna.`));
+  }
+  if (guide.cashMinor === null) {
+    return save(tr(staff,
+      `${title}\nNow count the cash in the drawer, the float too. How many shillings?\nSend a number, like 17700.`,
+      `${title}\nSasa hesabu pesa taslimu kwenye droo, pamoja na float. Ni shilingi ngapi?\nTuma namba, kama 17700.`));
+  }
+  return save(tr(staff,
+    `${title}\nLast one: the M-Pesa total on today's till statement? Send the number, or tap Skip if you can't see it.`,
+    `${title}\nSwali la mwisho: jumla ya M-Pesa kwenye taarifa ya leo ni ngapi? Tuma namba, au bonyeza Ruka kama huioni.`),
+    [{ id: "guide-skip", title: tr(staff, "Skip", "Ruka") }]);
+}
+
+/** Starts the morning count or the close: what's known is kept, the rest is asked. */
+export async function startGuide(business: Business, staff: ShopStaff, parsed: Extract<Parsed, { kind: "guide" }>, catalog: Catalog): Promise<GuideStep> {
+  const items = catalog.items.filter((item) => item.active);
+  const day = await dayFor(business, parsed.flow === "close");
+  const view = await getDay(business.id, day);
+  if (view.closed) return { kind: "done", prepared: refuse("day_closed", tr(staff, `${label(day, staff)} is already closed.`, `${label(day, staff)} imeshafungwa.`)) };
+  if (parsed.flow === "opening") {
+    if (!items.length) return { kind: "done", prepared: refuse("no_items", tr(staff, "There's nothing to count yet: a manager adds the shop's items first.", "Hakuna cha kuhesabu bado: meneja aongeze bidhaa za duka kwanza.")) };
+    if (!isManager(staff) && view.sales.some((sale) => !sale.voided) && Object.keys(view.counts.opening).length) {
+      return { kind: "done", prepared: refuse("opening_locked", tr(staff, "Sales have started, so the morning count can't change now. Ask a manager to correct it.", SWAHILI_PROBLEMS.opening_locked)) };
+    }
+  }
+  const known = new Set(parsed.counts.map((count) => count.itemId));
+  const queue = items.filter((item) => !known.has(item.id) && (parsed.flow === "opening" || view.counts.closing[item.id] === undefined)).map((item) => item.id);
+  const guide: Guide = {
+    action: "guide", flow: parsed.flow, day, total: queue.length, queue, counts: parsed.counts,
+    cashMinor: parsed.flow === "close" ? parsed.cashMinor : 0, tillMinor: parsed.tillMinor,
+    askTill: parsed.flow === "close" && parsed.tillMinor === null && view.sales.some((sale) => !sale.voided && sale.payment === "mpesa"),
+  };
+  return next(business, staff, guide, catalog);
+}
+
+async function next(business: Business, staff: ShopStaff, guide: Guide, catalog: Catalog): Promise<GuideStep> {
+  if (guide.queue.length || guide.cashMinor === null || guide.askTill) return question(staff, guide, catalog);
+  const parsed = guide.flow === "opening"
+    ? { kind: "counts" as const, which: "opening" as const, counts: guide.counts }
+    : { kind: "close" as const, counts: guide.counts, cashMinor: guide.cashMinor, tillMinor: guide.tillMinor };
+  return { kind: "done", prepared: await prepareShop(business, staff, parsed, catalog, guide.day) };
+}
+
+/** Their answer to the question waiting; null when the message is something else (a sale, the menu), which ends the questions. */
+export async function answerGuide(business: Business, staff: ShopStaff, payload: unknown, text: string, catalog: Catalog): Promise<GuideStep | null> {
+  const guide = payload as Guide;
+  const value = readNumber(text);
+  if (guide.queue.length && value !== null) {
+    guide.counts = [...guide.counts.filter((count) => count.itemId !== guide.queue[0]), { itemId: guide.queue[0], quantity: Math.round(value * 1000) / 1000 }];
+    guide.queue = guide.queue.slice(1);
+    return next(business, staff, guide, catalog);
+  }
+  if (!guide.queue.length && guide.cashMinor === null && value !== null) {
+    guide.cashMinor = Math.round(value * 100);
+    return next(business, staff, guide, catalog);
+  }
+  if (!guide.queue.length && guide.cashMinor !== null && guide.askTill && (value !== null || SKIP.test(normalize(text)))) {
+    guide.tillMinor = value === null ? null : Math.round(value * 100);
+    guide.askTill = false;
+    return next(business, staff, guide, catalog);
+  }
+  // Something else they meant to send: the questions end, and it's read as usual.
+  if (readShopMessage(text, catalog) || MENU_WORDS.test(text) || keywordRow(text, staff)) return null;
+  const again = question(staff, guide, catalog);
+  if (again.kind !== "ask") return again;
+  return { ...again, prepared: { ...again.prepared, summary: `${tr(staff, "Just the number, please, or NO to stop.", "Tuma namba tu, au HAPANA kusimamisha.")}\n\n${again.prepared.summary}` } };
+}
+
+export const isGuide = (payload: unknown) => typeof payload === "object" && payload !== null && (payload as { action?: string }).action === "guide";
+export const guideQuestion = (summary: string) => summary;
 
 // ── Saving it, on YES ─────────────────────────────────────────────────
 
 /** Saves a confirmed entry; changeId makes a repeated YES save a sale once. */
 export async function applyShopChange(business: Business, payload: any, staff: ShopStaff, changeId: string): Promise<{ ok: boolean; message: string }> {
-  if (rank(staff) < ROLE_RANK.agent) return { ok: false, message: "The shop book needs an attendant, manager or the owner. Nothing was saved." };
-  if (!(await getBook(business.id)).enabled) return { ok: false, message: "The shop book isn't on for this business. Nothing was saved." };
+  if (rank(staff) < ROLE_RANK.agent) return { ok: false, message: tr(staff, "The shop book needs an attendant, manager or the owner. Nothing was saved.", "Daftari la duka ni la wahudumu, meneja au mwenye duka. Hakuna kilichohifadhiwa.") };
+  if (!(await getBook(business.id)).enabled) return { ok: false, message: tr(staff, "The shop book isn't on for this business. Nothing was saved.", "Daftari la duka halijawashwa kwa biashara hii. Hakuna kilichohifadhiwa.") };
   const manager = isManager(staff);
-  const notSaved = (message: string) => ({ ok: false, message: `Not saved: ${message}` });
+  const notSaved = (problem: string | { error?: string; message: string }) => ({ ok: false, message: `${tr(staff, "Not saved", "Haijahifadhiwa")}: ${typeof problem === "string" ? problem : problemText(staff, problem)}` });
+  const mine = (view: DayView) => view.sales.filter((sale) => sale.soldBy === staff.userId && !sale.voided);
+  const total = (list: DayView["sales"]) => ksh(list.reduce((sum, sale) => sum + sale.totalMinor, 0));
   if (payload.action === "item") {
-    if (!manager) return notSaved("adding items needs a manager or the owner.");
+    if (!manager) return notSaved(tr(staff, "adding items needs a manager or the owner.", "kuongeza bidhaa ni kazi ya meneja au mwenye duka."));
     const item = await saveItem(business.id, { name: payload.name, unit: payload.unit, costMinor: payload.costMinor, lowLevel: null, active: true, position: 999 });
-    if (!item) return notSaved("the item couldn't be added.");
+    if (!item) return notSaved(tr(staff, "the item couldn't be added.", "bidhaa haikuweza kuongezwa."));
     await saveOption(business.id, { stockItemId: item.id, name: payload.name, kind: payload.sellKind, unit: payload.unit, priceMinor: payload.priceMinor, uses: 1, priceOpen: payload.sellKind === "wholesale", active: true, position: 999 });
-    return { ok: true, message: `Added ${payload.name}. Record a sale like "${payload.name.toLowerCase()} 2 cash", and count it each morning and at closing.` };
+    return { ok: true, message: tr(staff,
+      `Added ${payload.name}. Record a sale like "${payload.name.toLowerCase()} 2 cash", and count it each morning and at closing.`,
+      `${payload.name} imeongezwa. Rekodi mauzo kama "${payload.name.toLowerCase()} 2 cash", na uihesabu kila asubuhi na wakati wa kufunga.`) };
   }
   const refused = dayRefusal(String(payload.day), localDay(business.timeZone), manager);
   if (refused) return notSaved(refused);
@@ -168,40 +313,43 @@ export async function applyShopChange(business: Business, payload: any, staff: S
     case "sale": {
       const lines = (payload.lines as ParsedLine[]).map((line) => ({ optionId: line.optionId, name: line.name, quantity: line.quantity, amountMinor: line.amountMinor, unitPriceMinor: line.unitPriceMinor }));
       const sold = await recordSale(business.id, payload.day, { clientRef: `wa-${changeId}`, payment: payload.payment, mpesaCode: payload.mpesaCode ?? null, customer: payload.customer ?? null, lines }, staff.userId);
-      if (!sold.ok) return notSaved(sold.message);
-      const view = await getDay(business.id, payload.day);
-      const mine = view.sales.filter((sale) => sale.soldBy === staff.userId && !sale.voided);
-      return { ok: true, message: `Saved: ${ksh(sold.totalMinor)}. Your sales today: ${ksh(mine.reduce((total, sale) => total + sale.totalMinor, 0))} from ${mine.length}.` };
+      if (!sold.ok) return notSaved(sold);
+      const theirs = mine(await getDay(business.id, payload.day));
+      return { ok: true, message: tr(staff,
+        `Saved: ${ksh(sold.totalMinor)}. Your sales today: ${total(theirs)} ${sales(staff, theirs.length)}.`,
+        `Imehifadhiwa: ${ksh(sold.totalMinor)}. Mauzo yako ya leo: ${total(theirs)} ${sales(staff, theirs.length)}.`) };
     }
     case "counts": {
       const saved = await saveCounts(business.id, payload.day, "opening", payload.counts, staff.userId, manager);
-      return saved.ok ? { ok: true, message: "Morning count saved. Send sales as they happen, like \"beef 2 cash\"." } : notSaved(saved.message);
+      return saved.ok ? { ok: true, message: tr(staff, "Morning count saved. Now send each sale as it happens, like \"beef 2 cash\".", "Hesabu ya asubuhi imehifadhiwa. Sasa tuma kila mauzo yanapotokea, kama \"beef 2 cash\".") } : notSaved(saved);
     }
     case "move": {
       const added = await addMove(business.id, payload.day, { itemId: payload.itemId, kind: payload.move, quantity: payload.quantity, costMinor: payload.costMinor ?? null, paidFrom: payload.paidFrom ?? null, supplier: null, note: "From WhatsApp" }, staff.userId);
-      return added.ok ? { ok: true, message: "Saved." } : notSaved(added.message);
+      return added.ok ? { ok: true, message: tr(staff, "Saved.", "Imehifadhiwa.") } : notSaved(added);
     }
     case "expense": {
       const added = await addExpense(business.id, payload.day, { category: payload.category, amountMinor: payload.amountMinor, paidFrom: payload.paidFrom, note: "From WhatsApp" }, staff.userId);
-      return added.ok ? { ok: true, message: "Saved." } : notSaved(added.message);
+      return added.ok ? { ok: true, message: tr(staff, "Saved.", "Imehifadhiwa.") } : notSaved(added);
     }
     case "cancel": {
       const voided = await voidSale(business.id, payload.saleId, payload.reason, staff.userId, manager);
-      if (!voided.ok) return notSaved(voided.message);
+      if (!voided.ok) return notSaved(voided);
       tell(business, { what: "voided", day: voided.day, summary: `${staff.name} cancelled a sale of ${ksh(voided.totalMinor)}: "${payload.reason}".`, urgent: false });
-      return { ok: true, message: "Cancelled. The owner has been told." };
+      return { ok: true, message: tr(staff, "Cancelled. The owner has been told.", "Imefutwa. Mwenye duka ameambiwa.") };
     }
     case "close": {
       const closed = await closeDay(business.id, payload.day, { counts: payload.counts, cashCountedMinor: payload.cashMinor, tillReportedMinor: payload.tillMinor ?? null, note: null }, staff.userId);
-      if (!closed.ok) return notSaved(closed.message);
+      if (!closed.ok) return notSaved(closed);
       const { summary } = closingSummary(closed.view);
       tell(business, { what: "closed", day: payload.day, summary, urgent: true });
-      if (manager) return { ok: true, message: `${label(payload.day)} is closed.\n${summary}` };
-      const mine = closed.view.sales.filter((sale) => sale.soldBy === staff.userId && !sale.voided);
-      return { ok: true, message: `${label(payload.day)} is closed. Thank you: the owner has the day's report. Your sales: ${ksh(mine.reduce((total, sale) => total + sale.totalMinor, 0))} from ${mine.length}.` };
+      if (manager) return { ok: true, message: `${tr(staff, `${label(payload.day, staff)} is closed.`, `${label(payload.day, staff)} imefungwa.`)}\n${summary}` };
+      const theirs = mine(closed.view);
+      return { ok: true, message: tr(staff,
+        `${label(payload.day, staff)} is closed. Thank you: the owner has the day's report. Your sales: ${total(theirs)} ${sales(staff, theirs.length)}.`,
+        `${label(payload.day, staff)} imefungwa. Asante: mwenye duka amepata ripoti ya siku. Mauzo yako: ${total(theirs)} ${sales(staff, theirs.length)}.`) };
     }
   }
-  return notSaved("that isn't something the shop book does.");
+  return notSaved(tr(staff, "that isn't something the shop book does.", "hilo halifanywi na daftari la duka."));
 }
 
 // ── Reading it back ───────────────────────────────────────────────────
@@ -215,90 +363,143 @@ export async function todayText(business: Business, staff: ShopStaff): Promise<s
     const sum = (payment: string) => mine.filter((sale) => sale.payment === payment).reduce((total, sale) => total + sale.totalMinor, 0);
     const counted = Object.keys(view.counts.opening).length > 0;
     return [
-      `Your sales today: ${ksh(mine.reduce((total, sale) => total + sale.totalMinor, 0))} from ${mine.length}.`,
-      mine.length ? `Cash ${ksh(sum("cash"))} · M-Pesa ${ksh(sum("mpesa"))}${sum("credit") ? ` · credit ${ksh(sum("credit"))}` : ""}.` : "",
-      counted ? "Morning count: done." : "Morning count: not yet. Send it like \"morning beef 42 goat 18\".",
-      view.closed ? "Today is closed." : "",
+      tr(staff, `Your sales today: ${ksh(mine.reduce((total, sale) => total + sale.totalMinor, 0))} ${sales(staff, mine.length)}.`, `Mauzo yako ya leo: ${ksh(mine.reduce((total, sale) => total + sale.totalMinor, 0))} ${sales(staff, mine.length)}.`),
+      mine.length ? `${tr(staff, "Cash", "Taslimu")} ${ksh(sum("cash"))} · M-Pesa ${ksh(sum("mpesa"))}${sum("credit") ? ` · ${tr(staff, "credit", "deni")} ${ksh(sum("credit"))}` : ""}.` : "",
+      counted ? tr(staff, "Morning count: done.", "Hesabu ya asubuhi: imefanyika.") : tr(staff, "Morning count: not yet. Send MORNING and I'll ask you item by item.", "Hesabu ya asubuhi: bado. Tuma ASUBUHI nikuulize bidhaa moja moja."),
+      view.closed ? tr(staff, "Today is closed.", "Leo imefungwa.") : "",
     ].filter(Boolean).join("\n");
   }
-  return dayText(business, view, true);
+  return dayText(staff, view, true);
 }
 
-function dayText(business: Business, view: DayView, live: boolean): string {
+function dayText(staff: ShopStaff, view: DayView, live: boolean): string {
   const r = view.reckoning;
   const lines = [
-    `${live ? "Today so far" : label(view.day)}: sales ${ksh(r.sales.totalMinor)} from ${r.sales.count}.`,
-    `Cash ${ksh(r.sales.byPayment.cash)} · M-Pesa ${ksh(r.sales.byPayment.mpesa)}${r.sales.byPayment.credit ? ` · credit ${ksh(r.sales.byPayment.credit)}` : ""}.`,
+    tr(staff, `${live ? "Today so far" : label(view.day, staff)}: sales ${ksh(r.sales.totalMinor)} ${sales(staff, r.sales.count)}.`, `${live ? "Leo hadi sasa" : label(view.day, staff)}: mauzo ${ksh(r.sales.totalMinor)} ${sales(staff, r.sales.count)}.`),
+    `${tr(staff, "Cash", "Taslimu")} ${ksh(r.sales.byPayment.cash)} · M-Pesa ${ksh(r.sales.byPayment.mpesa)}${r.sales.byPayment.credit ? ` · ${tr(staff, "credit", "deni")} ${ksh(r.sales.byPayment.credit)}` : ""}.`,
   ];
   if (view.closed) {
     lines.push(closingSummary(view).summary);
   } else {
-    lines.push(`The drawer should hold ${ksh(r.cash.expectedMinor)} (float ${ksh(r.cash.floatMinor)}${r.cash.expensesMinor ? `, less ${ksh(r.cash.expensesMinor)} paid out` : ""}).`);
-    const stock = r.items.filter((item) => item.expected !== null).map((item) => `${item.name} ${amount(item.expected!)} ${item.unit}${item.low ? " (low)" : ""}`);
-    if (stock.length) lines.push(`Should be left: ${stock.join(", ")}.`);
+    lines.push(tr(staff,
+      `The drawer should hold ${ksh(r.cash.expectedMinor)} (float ${ksh(r.cash.floatMinor)}${r.cash.expensesMinor ? `, less ${ksh(r.cash.expensesMinor)} paid out` : ""}).`,
+      `Droo inapaswa kuwa na ${ksh(r.cash.expectedMinor)} (float ${ksh(r.cash.floatMinor)}${r.cash.expensesMinor ? `, toa ${ksh(r.cash.expensesMinor)} zilizotoka` : ""}).`));
+    const stock = r.items.filter((item) => item.expected !== null).map((item) => `${item.name} ${amount(item.expected!)} ${item.unit}${item.low ? tr(staff, " (low)", " (chache)") : ""}`);
+    if (stock.length) lines.push(`${tr(staff, "Should be left", "Inapaswa kubaki")}: ${stock.join(", ")}.`);
     const notCounted = r.items.filter((item) => item.opening === null).map((item) => item.name);
-    if (notCounted.length && r.items.length) lines.push(`No morning count for ${notCounted.join(", ")}.`);
+    if (notCounted.length && r.items.length) lines.push(`${tr(staff, "No morning count for", "Hakuna hesabu ya asubuhi ya")} ${notCounted.join(", ")}.`);
   }
-  if (r.sales.voided.count) lines.push(`${r.sales.voided.count} cancelled (${ksh(r.sales.voided.totalMinor)}).`);
+  if (r.sales.voided.count) lines.push(`${r.sales.voided.count} ${tr(staff, "cancelled", "yamefutwa")} (${ksh(r.sales.voided.totalMinor)}).`);
   return lines.join("\n");
 }
 
-export async function onlineText(business: Business): Promise<string> {
+export async function onlineText(business: Business, staff: ShopStaff): Promise<string> {
   const online = await onlineOrders(business.id, business.timeZone, localDay(business.timeZone));
-  return online.count ? `Online orders through Zaina today: ${online.count}, ${ksh(online.totalMinor)}${online.paidMinor ? ` (${ksh(online.paidMinor)} paid)` : ""}.` : "";
+  if (!online.count) return "";
+  return tr(staff,
+    `Online orders through Zaina today: ${online.count}, ${ksh(online.totalMinor)}${online.paidMinor ? ` (${ksh(online.paidMinor)} paid)` : ""}.`,
+    `Oda za mtandaoni kupitia Zaina leo: ${online.count}, ${ksh(online.totalMinor)}${online.paidMinor ? ` (${ksh(online.paidMinor)} zimelipwa)` : ""}.`);
 }
 
 /** The week, the last 7 days or the month: sales, profit, and what's to explain (managers). */
 export async function periodText(business: Business, staff: ShopStaff, period: string): Promise<string> {
-  if (!isManager(staff)) return "Profit and the week's figures are for managers and the owner.";
+  if (!isManager(staff)) return tr(staff, "Profit and the week's figures are for managers and the owner.", "Faida na hesabu za wiki ni za meneja na mwenye duka.");
   const today = localDay(business.timeZone);
   const weekday = (new Date(`${today}T12:00:00Z`).getUTCDay() + 6) % 7;
   const from = period === "this_month" ? `${today.slice(0, 8)}01` : period === "this_week" ? addDays(today, -weekday) : addDays(today, -6);
-  const name = period === "this_month" ? "This month" : period === "this_week" ? "This week" : "The last 7 days";
+  const name = period === "this_month" ? tr(staff, "This month", "Mwezi huu") : period === "this_week" ? tr(staff, "This week", "Wiki hii") : tr(staff, "The last 7 days", "Siku 7 zilizopita");
   const data = await getPeriod(business.id, from, today);
-  if (!data.days) return `${name}: nothing recorded in the shop book yet.`;
+  if (!data.days) return tr(staff, `${name}: nothing recorded in the shop book yet.`, `${name}: hakuna kilichorekodiwa kwenye daftari bado.`);
   const top = data.items.filter((item) => item.grossMinor !== null && item.out > 0).sort((a, b) => (b.grossMinor ?? 0) - (a.grossMinor ?? 0)).slice(0, 4);
+  const loss = data.netMinor < 0;
   return [
-    `${name} (${data.days} day${data.days === 1 ? "" : "s"}, ${data.closedDays} closed): sales ${ksh(data.salesMinor)}.`,
-    `${data.netMinor < 0 ? "Loss" : "Profit"} ${ksh(Math.abs(data.netMinor))}: sales less stock ${ksh(data.costMinor)}, expenses ${ksh(data.expensesMinor)}${data.wasteMinor ? `, waste ${ksh(data.wasteMinor)}` : ""}.`,
-    top.length ? `Best: ${top.map((item) => `${item.name} ${ksh(item.grossMinor ?? 0)}${item.perUnitMinor ? ` (${ksh(item.perUnitMinor)}/${item.unit})` : ""}`).join(", ")}.` : "",
-    data.cashShortMinor || data.unrecordedMinor ? `To explain: cash short ${ksh(data.cashShortMinor)}, stock gone without a sale ${ksh(data.unrecordedMinor)}.` : data.closedDays ? "Cash and stock matched on the closed days." : "",
-    data.missingCost.length ? `Profit leaves out ${data.missingCost.join(", ")}: their cost isn't set.` : "",
+    tr(staff, `${name} (${data.days} day${data.days === 1 ? "" : "s"}, ${data.closedDays} closed): sales ${ksh(data.salesMinor)}.`, `${name} (siku ${data.days}, ${data.closedDays} zimefungwa): mauzo ${ksh(data.salesMinor)}.`),
+    tr(staff,
+      `${loss ? "Loss" : "Profit"} ${ksh(Math.abs(data.netMinor))}: sales less stock ${ksh(data.costMinor)}, expenses ${ksh(data.expensesMinor)}${data.wasteMinor ? `, waste ${ksh(data.wasteMinor)}` : ""}.`,
+      `${loss ? "Hasara" : "Faida"} ${ksh(Math.abs(data.netMinor))}: mauzo toa stoki ${ksh(data.costMinor)}, matumizi ${ksh(data.expensesMinor)}${data.wasteMinor ? `, uharibifu ${ksh(data.wasteMinor)}` : ""}.`),
+    top.length ? `${tr(staff, "Best", "Bora")}: ${top.map((item) => `${item.name} ${ksh(item.grossMinor ?? 0)}${item.perUnitMinor ? ` (${ksh(item.perUnitMinor)}/${item.unit})` : ""}`).join(", ")}.` : "",
+    data.cashShortMinor || data.unrecordedMinor
+      ? tr(staff, `To explain: cash short ${ksh(data.cashShortMinor)}, stock gone without a sale ${ksh(data.unrecordedMinor)}.`, `Ya kuelezea: upungufu wa pesa ${ksh(data.cashShortMinor)}, stoki iliyotoka bila mauzo ${ksh(data.unrecordedMinor)}.`)
+      : data.closedDays ? tr(staff, "Cash and stock matched on the closed days.", "Pesa na stoki zililingana siku zilizofungwa.") : "",
+    data.missingCost.length ? tr(staff, `Profit leaves out ${data.missingCost.join(", ")}: their cost isn't set.`, `Faida haijumuishi ${data.missingCost.join(", ")}: gharama yake haijawekwa.`) : "",
   ].filter(Boolean).join("\n");
 }
 
 // ── The menu, and what its rows say ───────────────────────────────────
 
 type Row = { id: string; title: string; description: string };
+const ROWS: Array<{ id: string; en: [string, string]; sw: [string, string]; manager?: boolean }> = [
+  { id: "shop-today", en: ["Today's sales", "Sales, cash and stock so far"], sw: ["Mauzo ya leo", "Mauzo, pesa na stoki hadi sasa"] },
+  { id: "shop-sale", en: ["Record a sale", "How to send a sale"], sw: ["Rekodi mauzo", "Jinsi ya kutuma mauzo"] },
+  { id: "shop-morning", en: ["Morning count", "Before the first sale"], sw: ["Hesabu ya asubuhi", "Kabla ya mauzo ya kwanza"] },
+  { id: "shop-stock", en: ["Stock in or waste", "Deliveries, spoilt, trimmed off"], sw: ["Mzigo au uharibifu", "Mzigo mpya, iliyoharibika"] },
+  { id: "shop-money", en: ["Money out", "Transport, charcoal, wages"], sw: ["Pesa iliyotoka", "Usafiri, makaa, mishahara"] },
+  { id: "shop-close", en: ["Close the day", "What's left and the cash"], sw: ["Funga siku", "Kilichobaki na pesa"] },
+  { id: "shop-cancel", en: ["Cancel a sale", "Your last sale, with why"], sw: ["Futa mauzo", "Mauzo yako ya mwisho, na sababu"] },
+  { id: "shop-week", en: ["This week", "Sales, profit and shortages"], sw: ["Wiki hii", "Mauzo, faida na upungufu"], manager: true },
+  { id: "shop-add", en: ["Add an item", "Something new to sell"], sw: ["Ongeza bidhaa", "Kitu kipya cha kuuza"], manager: true },
+];
 
 export function menuRows(staff: ShopStaff): Row[] {
-  return [
-    { id: "shop-today", title: "Today's sales", description: isManager(staff) ? "Sales, cash and stock so far" : "Your sales so far" },
-    { id: "shop-sale", title: "Record a sale", description: "How to send a sale" },
-    { id: "shop-morning", title: "Morning count", description: "Before the first sale" },
-    { id: "shop-stock", title: "Stock in or waste", description: "Deliveries, spoilt, trimmed off" },
-    { id: "shop-money", title: "Money out", description: "Transport, charcoal, wages" },
-    { id: "shop-close", title: "Close the day", description: "What's left and the cash" },
-    { id: "shop-cancel", title: "Cancel a sale", description: "Your last sale, with why" },
-    ...(isManager(staff) ? [
-      { id: "shop-week", title: "This week", description: "Sales, profit and shortages" },
-      { id: "shop-add", title: "Add an item", description: "Something new to sell" },
-    ] : []),
-  ];
+  const rows = ROWS.filter((row) => !row.manager || isManager(staff)).map((row) => {
+    const [title, description] = staff.lang === "sw" ? row.sw : row.en;
+    return { id: row.id, title, description: row.id === "shop-today" && !isManager(staff) ? tr(staff, "Your sales so far", "Mauzo yako hadi sasa") : description };
+  });
+  rows.push(staff.lang === "sw" ? { id: "shop-lang-en", title: "English", description: "Replies in English" } : { id: "shop-lang-sw", title: "Kiswahili", description: "Majibu kwa Kiswahili" });
+  return rows;
 }
 
-const MENU_WORDS = /^\s*(menu|menyu|shop|duka|shop book|help|msaada|start|hi|hello|habari|mambo)\s*[.!?]?\s*$/i;
+const MENU_WORDS = /^\s*(menu|menyu|shop|duka|shop book|daftari|help|msaada|start|anza|hi|hello|habari|mambo|niaje|sasa)\s*[.!?]?\s*$/i;
+const TODAY_WORDS = /^(today|today'?s sales|sales today|sales|leo|mauzo|mauzo ya leo|mauzo leo)$/;
+const WEEK_WORDS = /^(week|this week|wiki|wiki hii|profit|faida)$/;
+// Words only someone writing in Kiswahili sends: the replies switch to Kiswahili until they choose English.
+const SWAHILI_MARKERS = /\b(asubuhi|funga|jioni|nusu|robo|kuku|mbuzi|ng'?ombe|leo|mauzo|menyu|duka|habari|nimeuza|nimelipa|deni|taslimu|hakuna|imeisha|matumizi|imeharibika|tumepokea|daftari|msaada)\b/;
 
-/** What the shop book answers without the model: the menu, its rows, and the counter's short messages. */
-export async function shopReply(business: Business, staff: ShopStaff, text: string, catalog: Catalog):
-  Promise<{ kind: "menu"; body: string; rows: Row[] } | { kind: "text"; text: string } | { kind: "prepared"; prepared: Prepared } | null> {
-  if (MENU_WORDS.test(text)) {
-    return { kind: "menu", body: `${business.name}: the shop book. Choose below, or just send a sale like "${example(catalog)}". You can also ask me anything about the business.`, rows: menuRows(staff) };
+/** A row's title (as a tap sends it, in either language) or one of its words: its id. */
+function keywordRow(text: string, staff: ShopStaff): string | null {
+  const plain = normalize(text);
+  const row = ROWS.find((entry) => entry.en[0].toLowerCase() === plain || entry.sw[0].toLowerCase() === plain);
+  if (row && (!row.manager || isManager(staff))) return row.id;
+  if (TODAY_WORDS.test(plain)) return "shop-today";
+  if (WEEK_WORDS.test(plain) && isManager(staff)) return "shop-week";
+  if (/^(kiswahili|swahili)$/.test(plain)) return "shop-lang-sw";
+  if (/^(english|kiingereza)$/.test(plain)) return "shop-lang-en";
+  return null;
+}
+
+export type ShopReply =
+  | { kind: "menu"; body: string; button: string; rows: Row[] }
+  | { kind: "text"; text: string }
+  | { kind: "prepared"; prepared: Prepared }
+  | GuideStep;
+
+/** What the shop book answers without the model: the menu, its rows, the questions, and the counter's short messages. */
+export async function shopReply(business: Business, staff: ShopStaff, text: string, catalog: Catalog): Promise<ShopReply | null> {
+  if (!staff.lang && SWAHILI_MARKERS.test(normalize(text))) {
+    staff.lang = "sw";
+    await setLanguage(business.id, staff.userId, "sw");
   }
-  const row = menuRows(staff).find((entry) => entry.title.toLowerCase() === text.trim().toLowerCase());
-  if (row) return { kind: "text", text: await rowText(business, staff, row.id, catalog) };
+  if (MENU_WORDS.test(text)) {
+    return {
+      kind: "menu", button: tr(staff, "Open menu", "Fungua menyu"), rows: menuRows(staff),
+      body: tr(staff,
+        `${business.name}: the shop book. Choose below, or just send a sale like "${example(catalog)}". You can also ask me anything about the business.`,
+        `${business.name}: daftari la duka. Chagua hapa chini, au tuma mauzo moja kwa moja kama "${example(catalog)}". Unaweza pia kuniuliza chochote kuhusu biashara.`),
+    };
+  }
+  const row = keywordRow(text, staff);
+  if (row === "shop-lang-sw" || row === "shop-lang-en") {
+    staff.lang = row === "shop-lang-sw" ? "sw" : "en";
+    await setLanguage(business.id, staff.userId, staff.lang);
+    return { kind: "text", text: tr(staff, "Done: I'll reply in English. Send MENU to start.", "Sawa: nitajibu kwa Kiswahili. Tuma MENYU kuanza.") };
+  }
+  if (row === "shop-morning" || row === "shop-close") {
+    return startGuide(business, staff, { kind: "guide", flow: row === "shop-morning" ? "opening" : "close", counts: [], cashMinor: null, tillMinor: null }, catalog);
+  }
+  if (row) return { kind: "text", text: await rowText(business, staff, row, catalog) };
   const parsed = readShopMessage(text, catalog);
   if (!parsed) return null;
+  if (parsed.kind === "guide") return startGuide(business, staff, parsed, catalog);
   return { kind: "prepared", prepared: await prepareShop(business, staff, parsed, catalog) };
 }
 
@@ -308,32 +509,45 @@ function example(catalog: Catalog): string {
 }
 
 async function rowText(business: Business, staff: ShopStaff, id: string, catalog: Catalog): Promise<string> {
-  const items = catalog.items.filter((item) => item.active);
-  const counts = items.length ? items.map((item, index) => `${item.name.toLowerCase()} ${[42, 18, 25, 10][index % 4]}`).join(" ") : "beef 42";
+  const first = catalog.items.find((item) => item.active)?.name.toLowerCase() ?? "beef";
   switch (id) {
     case "shop-today": {
-      const online = isManager(staff) ? await onlineText(business) : "";
+      const online = isManager(staff) ? await onlineText(business, staff) : "";
       return [await todayText(business, staff), online].filter(Boolean).join("\n");
     }
     case "shop-week": return periodText(business, staff, "this_week");
     case "shop-sale": {
-      const ways = catalog.options.filter((option) => option.active).slice(0, 8).map((option) => `${option.name} ${option.priceOpen ? "(price agreed)" : `${ksh(option.priceMinor)}/${option.unit}`}`);
-      return [
+      const ways = catalog.options.filter((option) => option.active).slice(0, 8).map((option) => `${option.name} ${option.priceOpen ? tr(staff, "(price agreed)", "(bei ya maelewano)") : `${ksh(option.priceMinor)}/${option.unit}`}`);
+      return tr(staff, [
         "Send each sale as it happens:",
         `• ${example(catalog)}`,
-        `• ${items[0] ? items[0].name.toLowerCase() : "beef"} ya 500 mpesa SLK4H7XQ2P (by the money, with the M-Pesa code)`,
-        `• ${items[0] ? items[0].name.toLowerCase() : "beef"} 3 credit Hotel Baraka (who owes it)`,
+        `• ${first} ya 500 mpesa SLK4H7XQ2P (by the money, with the M-Pesa code)`,
+        `• ${first} 3 credit Hotel Baraka (who owes it)`,
         "• sold 1200 cash (just the money)",
         ways.length ? `On sale: ${ways.join(", ")}.` : "",
         "Tap YES to save it.",
-      ].filter(Boolean).join("\n");
+      ].filter(Boolean).join("\n"), [
+        "Tuma kila mauzo yanapotokea:",
+        `• ${example(catalog)}`,
+        `• ${first} ya 500 mpesa SLK4H7XQ2P (kwa pesa, na code ya M-Pesa)`,
+        `• ${first} 3 deni Hotel Baraka (nani anadaiwa)`,
+        "• nimeuza 1200 cash (pesa tu)",
+        ways.length ? `Vinavyouzwa: ${ways.join(", ")}.` : "",
+        "Bonyeza NDIO kuhifadhi.",
+      ].filter(Boolean).join("\n"));
     }
-    case "shop-morning": return items.length ? `Before the first sale, weigh or count everything and send:\nmorning ${counts}\nSend 0 for anything finished.` : "Add items first (managers: \"Add an item\"), then count them each morning.";
-    case "shop-stock": return `A delivery: received ${items[0]?.name.toLowerCase() ?? "beef"} 30 for 16500 cash (or owner, mpesa, credit)\nSpoilt or trimmed off: waste ${items[0]?.name.toLowerCase() ?? "beef"} 1.5`;
-    case "shop-money": return "Money paid out: paid transport 300\nIt's taken from the drawer, unless you add \"mpesa\" or \"owner\": paid rent 15000 owner";
-    case "shop-close": return `At closing, weigh or count what's left, count the cash in the drawer (the float too), and send:\nclose ${counts.replace(/\d+/g, (value) => String(Math.round(Number(value) / 4)))} cash 17700\nAdd "mpesa 22600" if you can see the till statement. The owner gets the day's report.`;
-    case "shop-cancel": return "Send: cancel last sale, and why. Like: cancel last sale wrong cut\nThe owner is told.";
-    case "shop-add": return "Tell me the item, how you count it and its price, like: \"Add tomatoes, per kg, 120, costs me 80\".";
+    case "shop-stock": return tr(staff,
+      `A delivery: received ${first} 30 for 16500 cash (or owner, mpesa, credit)\nSpoilt or trimmed off: waste ${first} 1.5`,
+      `Mzigo umeingia: tumepokea ${first} 30 kwa 16500 cash (au owner, mpesa, deni)\nIliyoharibika: imeharibika ${first} 1.5`);
+    case "shop-money": return tr(staff,
+      "Money paid out: paid transport 300\nIt's taken from the drawer, unless you add \"mpesa\" or \"owner\": paid rent 15000 owner",
+      "Pesa iliyotoka: nimelipa transport 300\nInatoka kwenye droo, isipokuwa uongeze \"mpesa\" au \"owner\": nimelipa rent 15000 owner");
+    case "shop-cancel": return tr(staff,
+      "Send: cancel last, and why. Like: cancel last wrong cut\nThe owner is told.",
+      "Tuma: futa ya mwisho, na sababu. Kama: futa ya mwisho nimekosea bei\nMwenye duka ataambiwa.");
+    case "shop-add": return tr(staff,
+      "Tell me the item, how you count it and its price, like: \"Add tomatoes, per kg, 120, costs me 80\".",
+      "Niambie bidhaa, jinsi unavyoipima na bei yake, kama: \"Ongeza nyanya, kwa kg, 120, inanigharimu 80\".");
   }
   return "";
 }
@@ -358,6 +572,7 @@ export const SHOP_INSTRUCTIONS = [
   "The shop book is on: the counter's records. The team records sales here (\"beef 2 cash\"), the morning count, deliveries and waste, money paid out, and the evening close. Read with shop_book (today, the week's profit, the items with their ids); record with the prepare_shop_ tools. Nothing is saved until they tap YES: never say it's saved.",
   "Prices come from the book: never invent an item, price, quantity or amount; ask if one is missing. A sale is paid cash, M-Pesa (with its code if they give one) or credit (with who owes it). Something not in the book can be a sale by its amount.",
   "An attendant sees only their own sales: never tell them the cash or stock the book expects (they count blind). Profit and the week are for managers and the owner.",
+  "For the morning count or the close, tell them to send MORNING or CLOSE (ASUBUHI or FUNGA): I then ask one item at a time. Many write in Kiswahili or Sheng: answer in their language, in short simple words.",
 ].join("\n");
 
 const minor = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? Math.round(value * 100) : null);
@@ -369,10 +584,10 @@ export async function runShopTool(business: Business, staff: ShopStaff, name: st
     if (what === "items") {
       return { result: { ok: true, items: catalog.items.filter((item) => item.active).map((item) => ({ id: item.id, name: item.name, unit: item.unit })), ways_to_sell: catalog.options.filter((option) => option.active).map((option) => ({ option_id: option.id, name: option.name, kind: option.kind, unit: option.unit, price: option.priceOpen ? "agreed at the counter" : ksh(option.priceMinor), item_id: option.stockItemId })) } };
     }
-    if (what === "today") return { result: { ok: true, text: [await todayText(business, staff), isManager(staff) ? await onlineText(business) : ""].filter(Boolean).join("\n") } };
+    if (what === "today") return { result: { ok: true, text: [await todayText(business, staff), isManager(staff) ? await onlineText(business, staff) : ""].filter(Boolean).join("\n") } };
     return { result: { ok: true, text: await periodText(business, staff, what) } };
   }
-  let parsed: Parsed | null = null;
+  let parsed: Exclude<Parsed, { kind: "guide" }> | null = null;
   const counts = (list: unknown) => (Array.isArray(list) ? list : []).map((entry: any) => ({ itemId: String(entry?.item_id ?? ""), quantity: Number(entry?.quantity) }));
   const known = (list: Array<{ itemId: string; quantity: number }>) => list.every((count) => catalog.items.some((item) => item.id === count.itemId) && Number.isFinite(count.quantity) && count.quantity >= 0);
   switch (name) {
@@ -402,6 +617,7 @@ export async function runShopTool(business: Business, staff: ShopStaff, name: st
     case "prepare_shop_close": {
       const list = counts(args?.counts);
       if (!known(list)) return { result: { ok: false, error: "invalid_counts", message: "Each count needs an item from shop_book items and a quantity." } };
+      if (minor(args?.cash) === null) return { result: { ok: false, error: "cash_required", message: "Ask how much cash is in the drawer, the float included." } };
       parsed = { kind: "close", counts: list, cashMinor: minor(args?.cash), tillMinor: minor(args?.mpesa) };
       break;
     }
@@ -428,7 +644,7 @@ export async function runShopTool(business: Business, staff: ShopStaff, name: st
     }
     case "prepare_shop_item": {
       if (!isManager(staff)) return { result: { ok: false, error: "needs_manager", message: "Adding items needs a manager or the owner." } };
-      const prepared = await prepareItem(business, args, catalog);
+      const prepared = await prepareItem(staff, args, catalog);
       return prepared.ok ? { result: { ok: true }, prepared } : { result: prepared };
     }
     default:

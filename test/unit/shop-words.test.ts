@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readShopMessage } from "../../src/shop/words.ts";
+import { readNumber, readShopMessage } from "../../src/shop/words.ts";
 import type { Catalog } from "../../src/shop/store.ts";
 
 const item = (id: string, name: string, unit: string) => ({ id, name, unit, costMinor: null, lowLevel: null, active: true, position: 0 });
@@ -44,6 +44,10 @@ test("a quick sale with no item: only when it's plainly money", () => {
 
 test("counts, the close, deliveries, waste and money out", () => {
   assert.deepEqual(read("Morning: beef 42, goat 18, chicken 25"), { kind: "counts", which: "opening", counts: [{ itemId: "beef", quantity: 42 }, { itemId: "goat", quantity: 18 }, { itemId: "chicken", quantity: 25 }] });
+  assert.deepEqual(read("close"), { kind: "guide", flow: "close", counts: [], cashMinor: null, tillMinor: null });
+  assert.deepEqual(read("Asubuhi"), { kind: "guide", flow: "opening", counts: [], cashMinor: null, tillMinor: null });
+  // What's missing is asked for, one question at a time.
+  assert.deepEqual(read("funga beef 12 goat 6"), { kind: "guide", flow: "close", counts: [{ itemId: "beef", quantity: 12 }, { itemId: "goat", quantity: 6 }], cashMinor: null, tillMinor: null });
   assert.deepEqual(read("close beef 12.5 goat 6 chicken 20 cash 17,700 mpesa 22600"), { kind: "close", counts: [{ itemId: "beef", quantity: 12.5 }, { itemId: "goat", quantity: 6 }, { itemId: "chicken", quantity: 20 }], cashMinor: 1_770_000, tillMinor: 2_260_000 });
   assert.deepEqual(read("received beef 30 for 16500 cash"), { kind: "move", move: "received", itemId: "beef", quantity: 30, costMinor: 1_650_000, paidFrom: "cash" });
   assert.deepEqual(read("waste beef 1.5kg"), { kind: "move", move: "waste", itemId: "beef", quantity: 1.5, costMinor: null, paidFrom: null });
@@ -53,7 +57,36 @@ test("counts, the close, deliveries, waste and money out", () => {
 });
 
 test("anything unsure goes to Zaina, never a guess", () => {
-  for (const text of ["how much did we sell today?", "beef 2", "pork 2 cash", "beef cash", "morning beef 42 pork 3", "beef 2 mpesa not-a-code", "cancel last sale", "change beef price to 800", "nimeuza nyama mbili"]) {
+  for (const text of ["how much did we sell today?", "beef 2", "pork 2 cash", "beef 2 pesa", "beef 2kg 1400 cash", "chicken 120 cash", "beef cash", "morning beef 42 pork 3", "beef 2 mpesa not-a-code", "cancel last sale", "change beef price to 800", "nimeuza nyama mbili"]) {
     assert.equal(read(text), null, text);
   }
+});
+
+test("written the way people write at a counter: Swahili, number first, typos, the total", () => {
+  const sale = (text: string) => (read(text) as any)?.lines;
+  assert.deepEqual(sale("2kg beef cash"), [{ optionId: "beef-r", quantity: 2 }]);
+  assert.deepEqual(sale("2 kilo beef, 1 goat cash"), [{ optionId: "beef-r", quantity: 2 }, { optionId: "goat-r", quantity: 1 }]);
+  assert.deepEqual(sale("beef nusu kilo cash"), [{ optionId: "beef-r", quantity: 0.5 }]);
+  assert.equal(read("beef kilo moja na robo tatu goat cash"), null, "unclear: Zaina asks");
+  assert.deepEqual(sale("beef robo cash"), [{ optionId: "beef-r", quantity: 0.25 }]);
+  assert.deepEqual(sale("beef 1/2kg mpesa"), [{ optionId: "beef-r", quantity: 0.5 }]);
+  assert.deepEqual(sale("kuku 2 cash"), [{ optionId: "chicken-r", quantity: 2 }]);
+  assert.deepEqual(sale("nyama ya mbuzi 1 cash"), [{ optionId: "goat-r", quantity: 1 }]);
+  assert.deepEqual(sale("Beff 2 cash"), [{ optionId: "beef-r", quantity: 2 }], "one letter off");
+  assert.deepEqual(sale("Beef 2kg 1500 cash"), [{ optionId: "beef-r", quantity: 2 }], "the total they worked out, checked");
+  assert.deepEqual(sale("beef 2kg @ 750 cash"), [{ optionId: "beef-r", quantity: 2 }], "the set price, written out");
+  assert.equal((read("beef 2 m pesa") as any).payment, "mpesa");
+  assert.equal((read("beef 2 lipa na mpesa") as any).payment, "mpesa");
+  assert.equal((read("beef 2 kash") as any).payment, "cash");
+});
+
+test("a bare 100 or more is money, never 500 kg", () => {
+  assert.deepEqual((read("beef 500 cash") as any).lines, [{ optionId: "beef-r", amountMinor: 50_000 }]);
+  assert.deepEqual((read("beef 120 kg cash") as any).lines, [{ optionId: "beef-r", quantity: 120 }], "with its unit, it's the quantity");
+  assert.deepEqual((read("chicken 1300 cash") as any).lines, [{ optionId: "chicken-r", amountMinor: 130_000 }]);
+});
+
+test("an answer to one question: the number in it", () => {
+  for (const [text, value] of [["12", 12], ["12.5 kg", 12.5], ["17,700", 17_700], ["ksh 1,100", 1_100], ["nusu", 0.5], ["hakuna", 0], ["0", 0], ["imebaki 3", 3]] as const) assert.equal(readNumber(text), value, text);
+  for (const text of ["what?", "12 and 5", "beef 2 cash"]) assert.equal(readNumber(text), null, text);
 });

@@ -49,7 +49,7 @@ async function login(email: string) {
 }
 
 before(async () => {
-  platform = await startPlatform({ port: PORT, env: { PUBLIC_BASE_URL: BASE, WHATSAPP_APP_SECRET: APP_SECRET, WHATSAPP_VERIFY_TOKEN: "verify-token-for-tests-555", WHATSAPP_BATCH_MS: "0" } });
+  platform = await startPlatform({ port: PORT, env: { PUBLIC_BASE_URL: BASE, WHATSAPP_APP_SECRET: APP_SECRET, WHATSAPP_VERIFY_TOKEN: "verify-token-for-tests-555", WHATSAPP_BATCH_MS: "0", SHOP_REMINDER_INTERVAL_MS: "300" } });
   api = apiFor(platform.base);
   platform.cli("create-staff.ts", ["--email", "ops@example.com", "--name", "Ops", "--platform-admin"], { STAFF_PASSWORD: PASSWORD });
   tokens.ops = await login("ops@example.com");
@@ -81,18 +81,25 @@ test("on: the owner sets up two items; MENU is WhatsApp's own list, a manager's 
   await whatsapp(ATTENDANT, "menu");
   const theirs = last(ATTENDANT);
   assert.equal(theirs.kind, "interactive");
-  assert.ok(theirs.rows.includes("Today's sales") && theirs.rows.includes("Close the day") && !theirs.rows.includes("This week"), JSON.stringify(theirs.rows));
+  assert.ok(theirs.rows.includes("Today's sales") && theirs.rows.includes("Close the day") && theirs.rows.includes("Kiswahili") && !theirs.rows.includes("This week"), JSON.stringify(theirs.rows));
   await whatsapp(OWNER, "Menu");
   assert.ok(last(OWNER).rows.includes("This week"));
   // A row tapped comes back as its title.
   assert.match(await whatsapp(ATTENDANT, "Record a sale"), /beef 2 cash/);
 });
 
-test("the counter's day by message: each entry shown with YES and NO buttons, saved only on YES", async () => {
-  assert.match(await whatsapp(ATTENDANT, "morning beef 42 goat 18"), /Morning count, .*: Beef 42 kg, Goat 18 kg\./);
+test("the morning count, one question at a time: just numbers, then YES", async () => {
+  // Kept out of the way of the reminder test below, whatever time this runs.
+  assert.equal((await shop("", { remind_at: "23:59" }, tokens.owner, "PATCH")).status, 200);
+  assert.match(await whatsapp(ATTENDANT, "morning"), /^Morning count \(1 of 2\)\nHow much Beef do you have, in kg\?\nSend a number, like 12 or 0\.5\. Send 0 if there's none\.$/);
+  assert.match(await whatsapp(ATTENDANT, "what?"), /^Just the number, please, or NO to stop\.\n\nMorning count \(1 of 2\)/);
+  assert.match(await whatsapp(ATTENDANT, "42 kg"), /^Morning count \(2 of 2\)\nHow much Goat/);
+  assert.match(await whatsapp(ATTENDANT, "18"), /Morning count, .*: Beef 42 kg, Goat 18 kg\./);
   assert.deepEqual(last(ATTENDANT).buttons, ["YES", "NO"]);
   assert.match(await whatsapp(ATTENDANT, "YES"), /Morning count saved/);
+});
 
+test("the counter's day by message: each entry shown with YES and NO buttons, saved only on YES", async () => {
   assert.match(await whatsapp(ATTENDANT, "beef 2 cash"), /Sale: Beef 2 kg × KSh 750 = KSh 1,500\.\nTotal KSh 1,500, cash\./);
   assert.match(await whatsapp(ATTENDANT, "yes"), /^Saved: KSh 1,500\. Your sales today: KSh 1,500 from 1\./);
   // By the money asked for, with the M-Pesa code; the same code twice is refused.
@@ -114,31 +121,56 @@ test("the counter's day by message: each entry shown with YES and NO buttons, sa
   assert.match(await whatsapp(ATTENDANT, "YES"), /Cancelled\. The owner has been told\./);
 });
 
-test("today: an attendant sees their own sales; the owner, the drawer and the stock", async () => {
-  const theirs = await whatsapp(ATTENDANT, "Today's sales");
-  assert.match(theirs, /Your sales today: KSh 2,000 from 2\./);
-  assert.doesNotMatch(theirs, /drawer|should be left/i);
-  const owners = await whatsapp(OWNER, "Today's sales");
-  assert.match(owners, /Today so far: sales KSh 2,000 from 2\./);
-  // No float set: 1,500 cash less 300 charcoal.
-  assert.match(owners, /The drawer should hold KSh 1,200/);
-  assert.match(owners, /Should be left: Beef 39\.333 kg, Goat 18 kg/);
+test("in Kiswahili: the menu, the words and the buttons", async () => {
+  assert.equal(await whatsapp(ATTENDANT, "KISWAHILI"), "Sawa: nitajibu kwa Kiswahili. Tuma MENYU kuanza.");
+  await whatsapp(ATTENDANT, "menyu");
+  assert.ok(last(ATTENDANT).rows.includes("Mauzo ya leo") && last(ATTENDANT).rows.includes("Funga siku") && last(ATTENDANT).rows.includes("English"), JSON.stringify(last(ATTENDANT).rows));
+  assert.match(await whatsapp(ATTENDANT, "beef nusu kilo cash"), /^Mauzo: Beef 0\.5 kg × KSh 750 = KSh 375\.\nJumla KSh 375, taslimu\./);
+  assert.deepEqual(last(ATTENDANT).buttons, ["NDIO", "HAPANA"]);
+  assert.match(await whatsapp(ATTENDANT, "NDIO"), /^Imehifadhiwa: KSh 375\. Mauzo yako ya leo: KSh 2,375 \(mauzo 3\)\./);
+  assert.equal(await whatsapp(ATTENDANT, "English"), "Done: I'll reply in English. Send MENU to start.");
 });
 
-test("the close by message; the owner's WhatsApp gets the day's report; the week's profit", async () => {
+test("today: an attendant sees their own sales; the owner, the drawer and the stock", async () => {
+  const theirs = await whatsapp(ATTENDANT, "mauzo");
+  assert.match(theirs, /^Your sales today: KSh 2,375 from 3\./);
+  assert.doesNotMatch(theirs, /drawer|should be left/i);
+  const owners = await whatsapp(OWNER, "Today's sales");
+  assert.match(owners, /Today so far: sales KSh 2,375 from 3\./);
+  // No float set: 1,875 cash less 300 charcoal.
+  assert.match(owners, /The drawer should hold KSh 1,575/);
+  assert.match(owners, /Should be left: Beef 38\.833 kg, Goat 18 kg/);
+});
+
+test("left open past its reminder time: the owner is told, the attendant nudged, once", async () => {
   assert.match(await whatsapp(OWNER, "ON"), /WhatsApp alerts for Nyama Choice are on/);
-  assert.match(await whatsapp(ATTENDANT, "close beef 39"), /Count what's left of Goat too|cash in the drawer/i);
-  assert.match(await whatsapp(ATTENDANT, "close beef 39 goat 18 cash 1100"), /Close .*:\nLeft: Beef 39 kg, Goat 18 kg\.\nCash in the drawer KSh 1,100\./);
+  assert.equal((await shop("", { remind_at: "00:00" }, tokens.owner, "PATCH")).body.remindAt, "00:00");
+  await eventually(() => sent(OWNER).some((entry) => /Shop book not closed yet/.test(entry.text ?? "") && /3 sales so far \(KSh 2,375\)/.test(entry.text ?? "")), "the owner's reminder", 15_000);
+  await eventually(() => sent(ATTENDANT).some((entry) => entry.text === "Time to close the day. Send CLOSE and I'll ask you one step at a time."), "the attendant's nudge", 15_000);
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  assert.equal(sent(OWNER).filter((entry) => /Shop book not closed yet/.test(entry.text ?? "")).length, 1, "once a day");
+});
+
+test("the close, one question at a time; the owner's WhatsApp gets the day's report; the week's profit", async () => {
+  assert.match(await whatsapp(ATTENDANT, "close"), /^Closing .* \(1 of 2\)\nHow much Beef is left, in kg\?/);
+  assert.match(await whatsapp(ATTENDANT, "38.5"), /\(2 of 2\)\nHow much Goat is left/);
+  assert.match(await whatsapp(ATTENDANT, "18"), /Now count the cash in the drawer, the float too\. How many shillings\?/);
+  // Short by 100: the drawer should hold 1,575.
+  assert.match(await whatsapp(ATTENDANT, "1,475"), /Last one: the M-Pesa total/);
+  assert.deepEqual(last(ATTENDANT).buttons, ["Skip"]);
+  const summary = await whatsapp(ATTENDANT, "Skip");
+  assert.match(summary, /Close .*:\nLeft: Beef 38\.5 kg, Goat 18 kg\.\nCash in the drawer KSh 1,475\./);
+  assert.doesNotMatch(summary, /short/i, "the attendant counts blind");
   const closed = await whatsapp(ATTENDANT, "YES");
-  assert.match(closed, /is closed\. Thank you: the owner has the day's report\. Your sales: KSh 2,000 from 2\./);
+  assert.match(closed, /is closed\. Thank you: the owner has the day's report\. Your sales: KSh 2,375 from 3\./);
   assert.doesNotMatch(closed, /short/);
   await eventually(() => sent(OWNER).some((entry) => /Shop book closed/.test(entry.text ?? "") && /Cash short KSh 100/.test(entry.text ?? "")), "the owner's closing report on WhatsApp");
   // Closed: nothing more goes in from WhatsApp either.
   await whatsapp(ATTENDANT, "beef 1 cash");
   assert.match(await whatsapp(ATTENDANT, "YES"), /^Not saved: .* is closed/);
   const week = await whatsapp(OWNER, "This week");
-  assert.match(week, /This week \(1 day, 1 closed\): sales KSh 2,000\./);
-  // 3 kg of beef left the shop at 550: 2,000 − 1,650 − 300 charcoal.
-  assert.match(week, /Profit KSh 50/);
+  assert.match(week, /This week \(1 day, 1 closed\): sales KSh 2,375\./);
+  // 3.5 kg of beef left the shop at 550: 2,375 − 1,925 − 300 charcoal.
+  assert.match(week, /Profit KSh 150/);
   assert.match(week, /To explain: cash short KSh 100/);
 });

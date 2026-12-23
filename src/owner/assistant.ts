@@ -25,7 +25,7 @@ import { businessCapabilities } from "../capabilities/of-business.ts";
 import type { WhatsappContext } from "../channels/whatsapp/context.ts";
 import { splitMessage, toWhatsappText } from "../channels/whatsapp/format.ts";
 import { sendButtons, sendList, sendText } from "../channels/whatsapp/graph.ts";
-import { applyShopChange, runShopTool, SHOP_INSTRUCTIONS, shopDeclarations, shopFor, shopReply } from "../shop/whatsapp.ts";
+import { answerGuide, applyShopChange, isGuide, runShopTool, SHOP_INSTRUCTIONS, shopDeclarations, shopFor, shopReply, type GuideStep, type Lang, type ShopReply } from "../shop/whatsapp.ts";
 import type { Catalog as ShopCatalog } from "../shop/store.ts";
 import { connectionFor } from "../channels/whatsapp/numbers.ts";
 import type { InboundMessage } from "../channels/whatsapp/webhook.ts";
@@ -43,7 +43,8 @@ import {
 import { refusedThinking, thinkingConfigFor } from "../engine/agent.ts";
 import { listWhatsOn, localDay, whenOf } from "../whats-on/whats-on.ts";
 
-type Staff = { userId: string; name: string; role: string };
+type Staff = { userId: string; name: string; role: string; lang?: Lang | null };
+const tr = (staff: Staff | null, en: string, sw: string) => (staff?.lang === "sw" ? sw : en);
 
 const ALERTS_ON = /^\s*(on|alerts on|👍)\s*[.!]?\s*$/i;
 // "ok", "thanks" after an alert: it already renewed their free 24 hours; no answer needed.
@@ -80,12 +81,12 @@ export async function unlinkNumber(businessId: string, userId: string): Promise<
 /** The team member this number belongs to, while they still work for the business. */
 async function staffForNumber(businessId: string, address: string): Promise<Staff | null> {
   return inBusiness(async (_db, client) => {
-    const { rows: [row] } = await client.query<{ user_id: string; name: string; role: string }>(
-      `select w.user_id, u.name, m.role from staff_whatsapp w
+    const { rows: [row] } = await client.query<{ user_id: string; name: string; role: string; language: Lang | null }>(
+      `select w.user_id, u.name, m.role, w.language from staff_whatsapp w
        join staff_memberships m on m.business_id = w.business_id and m.user_id = w.user_id
        join staff_users u on u.id = w.user_id and u.disabled_at is null
        where w.business_id = $1 and w.address = $2`, [businessId, address]);
-    return row ? { userId: row.user_id, name: row.name, role: row.role } : null;
+    return row ? { userId: row.user_id, name: row.name, role: row.role, lang: row.language } : null;
   }, businessId);
 }
 
@@ -105,37 +106,50 @@ async function reply(ctx: WhatsappContext, business: Business, staff: Staff | nu
   if (staff) await remember(business.id, staff.userId, "zaina", text, null);
 }
 
-const confirmQuestion = () => `Reply YES to apply it or NO to cancel (within ${CHANGE_MINUTES} minutes).`;
+const confirmQuestion = (staff: Staff | null) => tr(staff, `Reply YES to apply it or NO to cancel (within ${CHANGE_MINUTES} minutes).`, `Jibu NDIO kuhifadhi au HAPANA kuacha (ndani ya dakika ${CHANGE_MINUTES}).`);
+
+/** A question with buttons to tap (a tap sends the button's title); the plain question if they aren't accepted. */
+async function replyButtons(ctx: WhatsappContext, business: Business, staff: Staff, address: string, body: string, buttons: Array<{ id: string; title: string }>): Promise<void> {
+  const connection = await connectionFor(business.id);
+  if (!connection) return;
+  const target = { version: ctx.whatsapp.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken };
+  const shown = toWhatsappText(body);
+  if (shown.length <= 1024 && (await sendButtons(target, address, shown, buttons)).ok) {
+    await remember(business.id, staff.userId, "zaina", body, null);
+    return;
+  }
+  return reply(ctx, business, staff, address, body);
+}
 
 /** A change to confirm, with WhatsApp's own YES and NO buttons; typed YES or NO works the same. */
 async function replyConfirm(ctx: WhatsappContext, business: Business, staff: Staff, address: string, lead: string, summary: string): Promise<void> {
   const connection = await connectionFor(business.id);
   if (!connection) return;
   const target = { version: ctx.whatsapp.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken };
-  const body = `${lead ? `${lead}\n\n` : ""}${summary}\n\nTap YES to apply it, or NO to cancel (within ${CHANGE_MINUTES} minutes).`;
+  const body = `${lead ? `${lead}\n\n` : ""}${summary}\n\n${tr(staff, `Tap YES to apply it, or NO to cancel (within ${CHANGE_MINUTES} minutes).`, `Bonyeza NDIO kuhifadhi, au HAPANA kuacha (ndani ya dakika ${CHANGE_MINUTES}).`)}`;
   const shown = toWhatsappText(body);
   if (shown.length <= 1024) {
-    const sent = await sendButtons(target, address, shown, [{ id: "change-yes", title: "YES" }, { id: "change-no", title: "NO" }]);
+    const sent = await sendButtons(target, address, shown, staff.lang === "sw" ? [{ id: "change-yes", title: "NDIO" }, { id: "change-no", title: "HAPANA" }] : [{ id: "change-yes", title: "YES" }, { id: "change-no", title: "NO" }]);
     if (sent.ok) {
       await remember(business.id, staff.userId, "zaina", body, null);
       return;
     }
   }
   // Too long for buttons, or they weren't accepted: the same words, to type YES or NO.
-  return reply(ctx, business, staff, address, `${lead ? `${lead}\n\n` : ""}${summary}\n\n${confirmQuestion()}`);
+  return reply(ctx, business, staff, address, `${lead ? `${lead}\n\n` : ""}${summary}\n\n${confirmQuestion(staff)}`);
 }
 
 /** WhatsApp's own list to choose from; a plain list of the rows if it isn't accepted. */
-async function replyList(ctx: WhatsappContext, business: Business, staff: Staff, address: string, body: string, rows: Array<{ id: string; title: string; description: string }>): Promise<void> {
+async function replyList(ctx: WhatsappContext, business: Business, staff: Staff, address: string, body: string, button: string, rows: Array<{ id: string; title: string; description: string }>): Promise<void> {
   const connection = await connectionFor(business.id);
   if (!connection) return;
   const target = { version: ctx.whatsapp.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken };
-  const sent = await sendList(target, address, toWhatsappText(body), "Open menu", rows);
+  const sent = await sendList(target, address, toWhatsappText(body), button, rows);
   if (sent.ok) {
     await remember(business.id, staff.userId, "zaina", `${body}\n${rows.map((row) => `• ${row.title}`).join("\n")}`, null);
     return;
   }
-  return reply(ctx, business, staff, address, `${body}\n${rows.map((row) => `• ${row.title}: ${row.description}`).join("\n")}\nSend one of these.`);
+  return reply(ctx, business, staff, address, `${body}\n${rows.map((row) => `• ${row.title}: ${row.description}`).join("\n")}\n${tr(staff, "Send one of these.", "Tuma mojawapo ya haya.")}`);
 }
 
 /** Keeps a message; false when WhatsApp sent this one before. */
@@ -182,7 +196,7 @@ async function linkFrom(ctx: WhatsappContext, business: Business, address: strin
   await openAlertWindow(business.id, address).catch((error) => console.error("[owner] alert window not kept:", error));
   const shop = staff ? await shopFor(business, staff) : null;
   await reply(ctx, business, staff, address, shop
-    ? `Linked. This number now keeps ${business.name}'s shop book with Zaina. Send MENU to start, or a sale like "${shop.options.find((option) => option.active)?.name.toLowerCase() ?? "sold 1200"} ${shop.options.length ? "2 " : ""}cash". Nothing is saved until you tap YES.`
+    ? `Linked. This number now keeps ${business.name}'s shop book with Zaina. Send MENU to start, or a sale like "${shop.options.find((option) => option.active)?.name.toLowerCase() ?? "sold 1200"} ${shop.options.length ? "2 " : ""}cash". Nothing is saved until you tap YES.\nKwa Kiswahili, tuma KISWAHILI.`
     : `Linked. This number now manages ${business.name} with Zaina. Try "How many orders today?" or "Change the price of chicken to 450". Nothing changes until you reply YES.`);
 }
 
@@ -206,11 +220,13 @@ async function answerOwner(ctx: WhatsappContext, business: Business, staff: Staf
   // YES and NO are the server's to decide, for the change waiting for this person.
   if (YES.test(text) || NO.test(text)) {
     const change = await pendingChange(business.id, staff.userId);
-    if (!change) return reply(ctx, business, staff, address, "There's nothing waiting for a yes or no. Tell me what you'd like to change.");
+    if (!change) return reply(ctx, business, staff, address, tr(staff, "There's nothing waiting for a yes or no. Tell me what you'd like to change.", "Hakuna kinachosubiri NDIO au HAPANA. Niambie unachotaka kufanya, au tuma MENYU."));
     if (NO.test(text)) {
       await decide(business.id, change.id, "cancelled", "Cancelled by NO");
-      return reply(ctx, business, staff, address, "Cancelled: nothing was changed.");
+      return reply(ctx, business, staff, address, tr(staff, "Cancelled: nothing was changed.", "Imeachwa: hakuna kilichobadilika."));
     }
+    // A question still waiting for its number: asked again.
+    if (change.kind === "shop" && isGuide(change.payload)) return reply(ctx, business, staff, address, change.summary);
     // The shop book's entries: an attendant saves their own (src/shop/whatsapp.ts checks what each needs).
     if (change.kind === "shop") {
       const result = await applyShopChange(business, change.payload, staff, change.id).catch((error) => {
@@ -235,19 +251,53 @@ async function answerOwner(ctx: WhatsappContext, business: Business, staff: Staf
   // The shop book, where it's on: the menu, its read-outs and the counter's short messages, without the model.
   const shop = await shopFor(business, staff);
   if (shop) {
-    const answered = await shopReply(business, staff, text, shop);
-    if (answered?.kind === "menu") return replyList(ctx, business, staff, address, answered.body, answered.rows);
-    if (answered?.kind === "text") return reply(ctx, business, staff, address, answered.text);
-    if (answered?.kind === "prepared") {
-      if (!answered.prepared.ok) return reply(ctx, business, staff, address, answered.prepared.message);
-      await savePending(business.id, staff.userId, answered.prepared);
-      return replyConfirm(ctx, business, staff, address, "", answered.prepared.summary);
+    // Answering one of the morning count's or the close's questions.
+    const waiting = await pendingChange(business.id, staff.userId);
+    if (waiting?.kind === "shop" && isGuide(waiting.payload)) {
+      const step = await answerGuide(business, staff, waiting.payload, text, shop);
+      if (step) return sendShop(ctx, business, staff, address, step);
+      await decide(business.id, waiting.id, "cancelled", "Another message came instead");
     }
+    const answered = await shopReply(business, staff, text, shop);
+    if (answered) return sendShop(ctx, business, staff, address, answered);
   }
 
   const answer = await runAssistant(ctx, business, staff, shop);
   if (answer.summary) return replyConfirm(ctx, business, staff, address, answer.text, answer.summary);
   return reply(ctx, business, staff, address, answer.text);
+}
+
+/** The shop book's answer, sent the WhatsApp way: a list, buttons, a question, or text. */
+async function sendShop(ctx: WhatsappContext, business: Business, staff: Staff, address: string, answer: ShopReply | GuideStep): Promise<void> {
+  switch (answer.kind) {
+    case "menu": return replyList(ctx, business, staff, address, answer.body, answer.button, answer.rows);
+    case "text": return reply(ctx, business, staff, address, answer.text);
+    case "ask":
+      await savePending(business.id, staff.userId, answer.prepared);
+      return answer.buttons ? replyButtons(ctx, business, staff, address, answer.prepared.summary, answer.buttons) : reply(ctx, business, staff, address, answer.prepared.summary);
+    case "prepared":
+    case "done":
+      if (!answer.prepared.ok) return reply(ctx, business, staff, address, answer.prepared.message);
+      await savePending(business.id, staff.userId, answer.prepared);
+      return replyConfirm(ctx, business, staff, address, "", answer.prepared.summary);
+  }
+}
+
+/** A free reminder to team members on their linked numbers, only where WhatsApp's free 24 hours are open (they wrote in the last 23). */
+export async function nudgeTeam(ctx: WhatsappContext, business: Business, userIds: string[], text: (staff: Staff) => string): Promise<number> {
+  if (!userIds.length) return 0;
+  const rows = await inBusiness(async (_db, client) => (await client.query<{ user_id: string; address: string; name: string; role: string; language: Lang | null }>(
+    `select w.user_id, w.address, u.name, m.role, w.language from staff_whatsapp w
+     join staff_memberships m on m.business_id = w.business_id and m.user_id = w.user_id
+     join staff_users u on u.id = w.user_id and u.disabled_at is null
+     where w.business_id = $1 and w.user_id = any($2::uuid[]) and w.address is not null
+       and exists (select 1 from owner_messages o where o.business_id = w.business_id and o.user_id = w.user_id and o.role = 'owner' and o.created_at > now() - interval '23 hours')`,
+    [business.id, userIds])).rows, business.id);
+  for (const row of rows) {
+    const staff = { userId: row.user_id, name: row.name, role: row.role, lang: row.language };
+    await reply(ctx, business, staff, row.address, text(staff));
+  }
+  return rows.length;
 }
 
 // ── Zaina as the team's assistant ─────────────────────────────────────

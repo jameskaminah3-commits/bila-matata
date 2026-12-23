@@ -17,7 +17,7 @@ import type pg from "pg";
 import { inBusiness } from "../db/tenant.ts";
 import { priceLine, profitOf, qty, reckonDay, type DayInput, type DayReckoning, type Expense, type Move, type Sale, type SellOption, type StockItem } from "./reckon.ts";
 
-export type Book = { enabled: boolean; openingFloatMinor: number };
+export type Book = { enabled: boolean; openingFloatMinor: number; remindAt: string };
 export type Catalog = { items: Array<StockItem & { active: boolean; position: number }>; options: Array<SellOption & { priceOpen: boolean; position: number }> };
 export type Problem = { ok: false; status: number; error: string; message: string };
 const problem = (status: number, error: string, message: string): Problem => ({ ok: false, status, error, message });
@@ -69,20 +69,21 @@ export async function onlineOrders(businessId: string, timeZone: string, day: st
 
 export async function getBook(businessId: string): Promise<Book> {
   return inBusiness(async (_db, client) => {
-    const { rows } = await client.query("select enabled, opening_float_minor from shop_books where business_id = $1", [businessId]);
-    return rows[0] ? { enabled: rows[0].enabled, openingFloatMinor: Number(rows[0].opening_float_minor) } : { enabled: false, openingFloatMinor: 0 };
+    const { rows } = await client.query("select enabled, opening_float_minor, to_char(remind_at, 'HH24:MI') as remind_at from shop_books where business_id = $1", [businessId]);
+    return rows[0] ? { enabled: rows[0].enabled, openingFloatMinor: Number(rows[0].opening_float_minor), remindAt: rows[0].remind_at } : { enabled: false, openingFloatMinor: 0, remindAt: "21:00" };
   }, businessId);
 }
 
-export async function setBook(businessId: string, change: { enabled?: boolean; openingFloatMinor?: number }): Promise<Book> {
+export async function setBook(businessId: string, change: { enabled?: boolean; openingFloatMinor?: number; remindAt?: string }): Promise<Book> {
   return inBusiness(async (_db, client) => {
     const { rows } = await client.query(
-      `insert into shop_books (business_id, enabled, opening_float_minor) values ($1, coalesce($2, false), coalesce($3, 0))
-       on conflict (business_id) do update set enabled = coalesce($2, shop_books.enabled), opening_float_minor = coalesce($3, shop_books.opening_float_minor), updated_at = now()
-       returning enabled, opening_float_minor`,
-      [businessId, change.enabled ?? null, change.openingFloatMinor ?? null],
+      `insert into shop_books (business_id, enabled, opening_float_minor, remind_at) values ($1, coalesce($2, false), coalesce($3, 0), coalesce($4::time, '21:00'))
+       on conflict (business_id) do update set enabled = coalesce($2, shop_books.enabled), opening_float_minor = coalesce($3, shop_books.opening_float_minor),
+         remind_at = coalesce($4::time, shop_books.remind_at), updated_at = now()
+       returning enabled, opening_float_minor, to_char(remind_at, 'HH24:MI') as remind_at`,
+      [businessId, change.enabled ?? null, change.openingFloatMinor ?? null, change.remindAt ?? null],
     );
-    return { enabled: rows[0].enabled, openingFloatMinor: Number(rows[0].opening_float_minor) };
+    return { enabled: rows[0].enabled, openingFloatMinor: Number(rows[0].opening_float_minor), remindAt: rows[0].remind_at };
   }, businessId);
 }
 

@@ -31,7 +31,7 @@ export function closingSummary(view: DayView): { summary: string; anything: bool
   return { summary: parts.join(" "), anything: r.toExplainMinor > 0 };
 }
 
-export function tell(business: Business, event: { what: "closed" | "voided"; day: string; summary: string; urgent: boolean }) {
+export function tell(business: Business, event: { what: "closed" | "voided" | "not_closed"; day: string; summary: string; urgent: boolean }) {
   void alertTeam(business, { kind: "shop", ...event }).catch((error) => console.error(`[shop] ${business.id} alert failed:`, error));
 }
 

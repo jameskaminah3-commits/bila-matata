@@ -170,7 +170,7 @@ export function registerShopRoutes(app: Express, secret: string): void {
       const [catalog, day, yesterday] = await Promise.all([getCatalog(who.business.id), dayFor(who, today), getDay(who.business.id, addDays(today, -1))]);
       res.json({
         enabled: true, manager: who.manager, today, time_zone: who.business.timeZone,
-        opening_float_minor: book.openingFloatMinor,
+        opening_float_minor: book.openingFloatMinor, remind_at: book.remindAt,
         items: catalog.items, options: catalog.options, day,
         // Yesterday's book left open: the attendant closes it before starting today.
         yesterday_open: yesterday.exists && !yesterday.closed ? yesterday.day : null,
@@ -181,9 +181,11 @@ export function registerShopRoutes(app: Express, secret: string): void {
   });
 
   app.patch(base, staff, requireBusinessRole("manager"), json, handle(async (req, res, who) => {
-    const float = shillings(req.body?.opening_float);
+    const float = req.body?.opening_float === undefined ? undefined : shillings(req.body?.opening_float);
     if (float === null || Number.isNaN(float)) return res.status(400).json({ error: "invalid_float", message: "opening_float is the cash left in the drawer each morning, in shillings." });
-    res.json(await setBook(who.business.id, { openingFloatMinor: float }));
+    const remindAt = req.body?.remind_at;
+    if (remindAt !== undefined && (typeof remindAt !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(remindAt))) return res.status(400).json({ error: "invalid_time", message: "remind_at is a time like 21:00." });
+    res.json(await setBook(who.business.id, { openingFloatMinor: float, remindAt }));
   }));
 
   app.post(`${base}/items`, staff, requireBusinessRole("manager"), json, handle(async (req, res, who) => {

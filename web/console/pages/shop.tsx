@@ -38,7 +38,7 @@ type DayBase = { day: string; closed: boolean; closedAt: string | null; closedBy
 type FullDay = DayBase & { full: true; reckoning: Reckoning; people: Record<string, string>; note: string | null };
 type AttendantDay = DayBase & { full: false; mine: { count: number; totalMinor: number; cashMinor: number; mpesaMinor: number; creditMinor: number } };
 type Day = FullDay | AttendantDay;
-type Shop = { enabled: false } | { enabled: true; manager: boolean; today: string; time_zone: string; opening_float_minor: number; items: Item[]; options: Option[]; day: Day; yesterday_open: string | null };
+type Shop = { enabled: false } | { enabled: true; manager: boolean; today: string; time_zone: string; opening_float_minor: number; remind_at?: string; items: Item[]; options: Option[]; day: Day; yesterday_open: string | null };
 type Period = {
   from: string; to: string; days: number; closedDays: number;
   items: Array<{ id: string; name: string; unit: string; bought: number; boughtMinor: number; unitCostMinor: number | null; out: number; salesMinor: number; costMinor: number | null; wasteMinor: number | null; grossMinor: number | null; perUnitMinor: number | null }>;
@@ -747,6 +747,7 @@ function SetupTab(props: { businessId: string; shop: Extract<Shop, { enabled: tr
   const { shop } = props;
   const action = useAction();
   const [float, setFloat] = useState(String(shop.opening_float_minor / 100));
+  const [remindAt, setRemindAt] = useState(shop.remind_at ?? "21:00");
   const [newItem, setNewItem] = useState({ name: "", unit: "kg", cost: "", low: "" });
   const [starter, setStarter] = useState<string | null>(null);
   const save = (fn: () => Promise<unknown>, done = "Saved.") => action.run(async () => { await fn(); await props.reload(); }, done);
@@ -780,10 +781,11 @@ function SetupTab(props: { businessId: string; shop: Extract<Shop, { enabled: tr
         </section>
       ) : null}
       <section className="card stack-tight">
-        <h2>Cash float</h2>
-        <p className="muted small">The cash left in the drawer each morning for change. The evening cash count expects it back.</p>
-        <form className="form-row" onSubmit={(event) => { event.preventDefault(); void save(() => api("PATCH", businessPath(props.businessId, "/shop"), { opening_float: Number(float) })); }}>
+        <h2>Cash float and closing time</h2>
+        <p className="muted small">The float is the cash left in the drawer each morning for change; the evening count expects it back. If the day isn't closed by the reminder time, you're told and whoever sold today is reminded on WhatsApp.</p>
+        <form className="form-row" onSubmit={(event) => { event.preventDefault(); void save(() => api("PATCH", businessPath(props.businessId, "/shop"), { opening_float: Number(float), remind_at: remindAt })); }}>
           <Field label="Float (KSh)"><input inputMode="decimal" value={float} onChange={(event) => setFloat(event.target.value.replace(/[^0-9.]/g, ""))} /></Field>
+          <Field label="Remind if not closed by"><input type="time" required value={remindAt} onChange={(event) => setRemindAt(event.target.value)} /></Field>
           <div className="actions start"><Button type="submit" busy={action.busy}>Save</Button></div>
         </form>
       </section>

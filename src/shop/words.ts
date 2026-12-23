@@ -16,6 +16,12 @@
 //   waste beef 1.5                       spoilt or trimmed off
 //   paid transport 300                   money out (from the drawer unless "mpesa" or "owner")
 //   cancel last sale wrong cut           the last sale this person made, with why
+//   close · funga · morning · asubuhi    alone: one question at a time (whatsapp.ts)
+//
+// Written as people write at a counter: "2kg beef cash", "beef nusu kilo",
+// "kuku 2 m pesa", "beff 2 cash" (one letter off), "beef 2kg 1500 cash"
+// (the total, checked). A bare number of 100 or more is money: "beef 500
+// cash" is KSh 500 of beef, never 500 kg.
 
 import type { Catalog } from "./store.ts";
 
@@ -27,35 +33,50 @@ export type Parsed =
   | { kind: "close"; counts: Array<{ itemId: string; quantity: number }>; cashMinor: number | null; tillMinor: number | null }
   | { kind: "move"; move: "received" | "waste" | "own_use"; itemId: string; quantity: number; costMinor: number | null; paidFrom: "cash" | "mpesa" | "owner" | "credit" | null }
   | { kind: "expense"; category: string; amountMinor: number; paidFrom: "cash" | "mpesa" | "owner" }
-  | { kind: "cancel_last"; reason: string };
+  | { kind: "cancel_last"; reason: string }
+  | { kind: "guide"; flow: "opening" | "close"; counts: Array<{ itemId: string; quantity: number }>; cashMinor: number | null; tillMinor: number | null };
 
-const PAY: Array<[RegExp, Payment]> = [[/^(cash|kesh|taslimu|pesa)$/, "cash"], [/^(mpesa|m-pesa|till|lipa)$/, "mpesa"], [/^(credit|deni|mkopo)$/, "credit"]];
+// "pesa" is money of any kind, so it isn't read as cash.
+const PAY: Array<[RegExp, Payment]> = [[/^(cash|kash|kesh|taslimu)$/, "cash"], [/^(mpesa|till)$/, "mpesa"], [/^(credit|deni|mkopo)$/, "credit"]];
 const payOf = (word: string): Payment | null => PAY.find(([pattern]) => pattern.test(word))?.[1] ?? null;
 const SALE_START = /^(sold|sale|sell|uza|nimeuza|umeuza|imeuzwa)\b\s*/;
-const OPENING_START = /^(morning|opening|open|asubuhi|morning count|opening count|stock)\b\s*:?\s*/;
-const CLOSE_START = /^(close|closing|evening|jioni|funga|kufunga)\b\s*:?\s*/;
+const OPENING_START = /^(morning|opening|open|asubuhi|hesabu ya asubuhi|morning count|opening count|stock|count)\b\s*:?\s*/;
+const CLOSE_START = /^(close|closing|evening|jioni|funga|kufunga|funga siku|close the day)\b\s*:?\s*/;
 const RECEIVED_START = /^(received|delivery|delivered|imeingia|tumepokea|nimepokea|in)\b\s*:?\s*/;
 const WASTE_START = /^(waste|wasted|spoilt|spoiled|imeharibika|imeoza)\b\s*:?\s*/;
 const OWN_USE_START = /^(own use|staff meal|chakula)\b\s*:?\s*/;
 const EXPENSE_START = /^(paid out|paid|spent|expense|expenses|nimelipa|matumizi)\b\s*:?\s*/;
-const CANCEL_LAST = /^(cancel|undo|futa)\s+(the\s+)?last(\s+sale)?\b\s*[:,-]?\s*(.*)$/;
-const UNITS = new Set(["kg", "kgs", "kilo", "kilos", "g", "pc", "pcs", "piece", "pieces", "plate", "plates", "sqft", "sq", "ft", "l", "litre", "litres", "bunch", "bunches", "sheet", "sheets", "crate", "crates", "bag", "bags", "job", "trip"]);
+const CANCEL_LAST = /^(cancel|undo|futa)\s+(the\s+)?(last|ya mwisho)(\s+(sale|mauzo))?\b\s*[:,-]?\s*(.*)$/;
+const UNITS = new Set(["kg", "kgs", "kilo", "kilos", "g", "pc", "pcs", "piece", "pieces", "plate", "plates", "sqft", "sq", "ft", "l", "litre", "litres", "liter", "liters", "lita", "bunch", "bunches", "sheet", "sheets", "crate", "crates", "bag", "bags", "job", "trip", "sahani", "kipande", "vipande", "pande", "mfuko", "mafungu", "fungu"]);
+/** Units that are weighed or measured: a bare number of 100 or more on these is money. */
+const MEASURED = /^(kg|g|l|litre|liter|ml|m|metre|meter|sqft|sq ft|ft)$/;
 const AMOUNT_BEFORE = new Set(["ya", "for", "worth", "ksh", "kes", "sh", "shs", "bei"]);
 const AMOUNT_AFTER = new Set(["bob", "shillings", "shilingi", "/=", "ksh", "kes"]);
 const CODE = /^(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{10}$/;
 
+const SWAHILI_NUMBERS: Array<[RegExp, string]> = [
+  [/\brobo tatu\b/g, "0.75"], [/\bnusu\b/g, "0.5"], [/\brobo\b/g, "0.25"],
+  [/\bmoja\b/g, "1"], [/\bmbili\b/g, "2"], [/\btatu\b/g, "3"], [/\bnne\b/g, "4"], [/\btano\b/g, "5"],
+  [/\bsita\b/g, "6"], [/\bsaba\b/g, "7"], [/\bnane\b/g, "8"], [/\btisa\b/g, "9"], [/\bkumi\b/g, "10"],
+];
+
 export function normalize(text: string): string {
-  return text
+  let out = text
     .toLowerCase()
     .replace(/[\u2018\u2019]/g, "'")
     .replace(/(\d),(\d{3})\b/g, "$1$2")
     .replace(/(\d),(\d{3})\b/g, "$1$2")
-    .replace(/\b1\/2\b|½/g, " 0.5 ")
-    .replace(/\b1\/4\b|¼/g, " 0.25 ")
-    .replace(/\b3\/4\b|¾/g, " 0.75 ")
+    .replace(/\blipa na m-?\s?pesa\b/g, "mpesa")
+    .replace(/\bm[-\s]pesa\b/g, "mpesa")
+    .replace(/(^|[^\d.])1\/2(?![\d/])|½/g, "$1 0.5 ")
+    .replace(/(^|[^\d.])1\/4(?![\d/])|¼/g, "$1 0.25 ")
+    .replace(/(^|[^\d.])3\/4(?![\d/])|¾/g, "$1 0.75 ");
+  for (const [pattern, value] of SWAHILI_NUMBERS) out = out.replace(pattern, value);
+  return out
     .replace(/(\d)\/=/g, "$1 /=")
     .replace(/@\s*/g, " @ ")
-    .replace(/(\d)(kg|kgs|g|pcs|pc|l)\b/g, "$1 $2")
+    .replace(/(\d)(kg|kgs|g|pcs|pc|l|ksh|bob)\b/g, "$1 $2")
+    .replace(/\b(ksh|kes|sh)\.?(\d)/g, "$1 $2")
     .replace(/[;|]/g, ",")
     .replace(/\s*,\s*/g, " , ")
     .replace(/[.!?]+$/g, "")
@@ -67,10 +88,13 @@ const isNumber = (word: string) => /^\d+(\.\d+)?$/.test(word);
 const words = (text: string) => text.split(" ").filter((word) => word && word !== "," && word !== "and" && word !== "na" && word !== "+" && word !== "x" && word !== "×");
 const clean = (name: string) => name.replace(/\s+/g, " ").trim();
 
-/** "<name> <number> [unit]" pairs, with amounts marked ("ya 500", "500/="); null if a part doesn't fit. */
-function pairs(text: string): Array<{ name: string; number: number; amount: boolean; unitPrice: number | null }> | null {
+type Pair = { name: string; number: number; amount: boolean; unit: string | null; unitPrice: number | null };
+
+/** "<name> <number> [unit]" pairs, or "<number> [unit] <name>"; amounts marked ("ya 500", "500/="); null if a part doesn't fit. */
+function pairs(text: string): Pair[] | null {
   const tokens = words(text);
-  const found: Array<{ name: string; number: number; amount: boolean; unitPrice: number | null }> = [];
+  if (tokens.length && isNumber(tokens[0])) return numberFirst(tokens);
+  const found: Pair[] = [];
   let name: string[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
     const word = tokens[index];
@@ -83,9 +107,14 @@ function pairs(text: string): Array<{ name: string; number: number; amount: bool
     }
     if (isNumber(word)) {
       let amount = false;
+      let unit: string | null = null;
+      // "beef kilo 1", "beef ya 500"
       const before = name[name.length - 1];
       if (before && AMOUNT_BEFORE.has(before)) {
         amount = true;
+        name = name.slice(0, -1);
+      } else if (before && UNITS.has(before) && name.length > 1) {
+        unit = before;
         name = name.slice(0, -1);
       }
       const after = tokens[index + 1];
@@ -93,9 +122,10 @@ function pairs(text: string): Array<{ name: string; number: number; amount: bool
         amount = true;
         index += 1;
       } else if (after && UNITS.has(after)) {
+        unit = after;
         index += 1;
       }
-      found.push({ name: clean(name.join(" ")), number: Number(word), amount, unitPrice: null });
+      found.push({ name: clean(name.join(" ")), number: Number(word), amount, unit, unitPrice: null });
       name = [];
       continue;
     }
@@ -105,37 +135,99 @@ function pairs(text: string): Array<{ name: string; number: number; amount: bool
   return found;
 }
 
+/** "2 kg beef, 1 goat": the number, its unit, then the name. */
+function numberFirst(tokens: string[]): Pair[] | null {
+  const found: Pair[] = [];
+  let index = 0;
+  while (index < tokens.length) {
+    if (!isNumber(tokens[index])) return null;
+    const number = Number(tokens[index]);
+    index += 1;
+    let unit: string | null = null;
+    let amount = false;
+    if (tokens[index] && UNITS.has(tokens[index])) unit = tokens[index++];
+    else if (tokens[index] && AMOUNT_AFTER.has(tokens[index])) { amount = true; index += 1; }
+    if (tokens[index] === "of" || tokens[index] === "ya") index += 1;
+    const name: string[] = [];
+    while (index < tokens.length && !isNumber(tokens[index])) name.push(tokens[index++]);
+    // Just the money ("sold 1200 cash"): the only number, with no name.
+    if (!name.length && (found.length || index < tokens.length)) return null;
+    found.push({ name: clean(name.join(" ")), number, amount, unit, unitPrice: null });
+  }
+  return found;
+}
+
 const norm = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim();
 const plural = (value: string) => value.replace(/(es|s)$/, "");
 
-/** The one way of selling these words name: exact, or the item's retail way, or the only one they fit. */
-export function findOption(name: string, catalog: Catalog): Catalog["options"][number] | null {
+// Swahili names for what most shops sell, tried when the owner named things in English.
+const SWAHILI: Record<string, string> = {
+  kuku: "chicken", mbuzi: "goat", ngombe: "beef", "ng'ombe": "beef", kondoo: "mutton", nguruwe: "pork", samaki: "fish",
+  mayai: "eggs", yai: "egg", maziwa: "milk", mchele: "rice", unga: "flour", sukari: "sugar", maharagwe: "beans",
+  viazi: "potatoes", nyanya: "tomatoes", vitunguu: "onions", kitunguu: "onion", mafuta: "oil", maji: "water", mkate: "bread",
+  matumbo: "tripe", maini: "liver", figo: "kidney", chumvi: "salt", majani: "tea leaves", kabichi: "cabbage", ndizi: "bananas",
+};
+function inEnglish(name: string): string | null {
+  const parts = name.replace(/\bnyama ya\b/g, "").trim().split(" ").filter(Boolean);
+  const translated = parts.map((part) => SWAHILI[part] ?? part).join(" ");
+  return translated !== name ? translated : null;
+}
+
+/** One letter off (a typo, a swap, a letter missing or extra), for words of 4 letters or more. */
+function oneOff(a: string, b: string): boolean {
+  if (a === b || Math.min(a.length, b.length) < 4 || Math.abs(a.length - b.length) > 1) return false;
+  if (a.length === b.length) {
+    const diff = [...a].map((letter, index) => (letter === b[index] ? -1 : index)).filter((index) => index >= 0);
+    return diff.length === 1 || (diff.length === 2 && diff[1] === diff[0] + 1 && a[diff[0]] === b[diff[1]] && a[diff[1]] === b[diff[0]]);
+  }
+  const [short, long] = a.length < b.length ? [a, b] : [b, a];
+  for (let index = 0; index < long.length; index += 1) if (long.slice(0, index) + long.slice(index + 1) === short) return true;
+  return false;
+}
+const sameWords = (a: string, b: string, loose: boolean) => {
+  const left = a.split(" ");
+  const right = b.split(" ");
+  return left.length === right.length && left.every((word, index) => plural(word) === plural(right[index]) || (loose && oneOff(plural(word), plural(right[index]))));
+};
+
+/** Tries the words as written, then in English, then one letter off: the one match, or null. */
+function matchOne<T>(name: string, find: (wanted: string, loose: boolean) => T | null): T | null {
   const wanted = norm(name);
   if (!wanted) return null;
+  const english = inEnglish(wanted);
+  return find(wanted, false) ?? (english ? find(english, false) : null) ?? find(wanted, true) ?? (english ? find(english, true) : null);
+}
+
+/** The one way of selling these words name: exact, or the item's retail way, or the only one they fit. */
+export function findOption(name: string, catalog: Catalog): Catalog["options"][number] | null {
   const options = catalog.options.filter((option) => option.active);
-  const exact = options.filter((option) => norm(option.name) === wanted || plural(norm(option.name)) === plural(wanted));
-  if (exact.length === 1) return exact[0];
-  const item = catalog.items.find((entry) => entry.active && (norm(entry.name) === wanted || plural(norm(entry.name)) === plural(wanted)));
-  if (item) {
-    const ways = options.filter((option) => option.stockItemId === item.id);
-    const retail = ways.filter((option) => option.kind === "retail");
-    if (retail.length === 1) return retail[0];
-    if (ways.length === 1) return ways[0];
-    return null;
-  }
-  const parts = wanted.split(" ");
-  const fits = options.filter((option) => parts.every((part) => norm(option.name).split(" ").some((word) => word.startsWith(plural(part)))));
-  return fits.length === 1 ? fits[0] : null;
+  return matchOne(name, (wanted, loose) => {
+    const exact = options.filter((option) => sameWords(norm(option.name), wanted, loose));
+    if (exact.length === 1) return exact[0];
+    if (exact.length > 1) return null;
+    const items = catalog.items.filter((entry) => entry.active && sameWords(norm(entry.name), wanted, loose));
+    if (items.length === 1) {
+      const ways = options.filter((option) => option.stockItemId === items[0].id);
+      const retail = ways.filter((option) => option.kind === "retail");
+      if (retail.length === 1) return retail[0];
+      return ways.length === 1 ? ways[0] : null;
+    }
+    if (loose || items.length) return null;
+    const parts = wanted.split(" ");
+    const fits = options.filter((option) => parts.every((part) => norm(option.name).split(" ").some((word) => word.startsWith(plural(part)))));
+    return fits.length === 1 ? fits[0] : null;
+  });
 }
 
 export function findItem(name: string, catalog: Catalog): Catalog["items"][number] | null {
-  const wanted = norm(name);
-  if (!wanted) return null;
   const items = catalog.items.filter((item) => item.active);
-  const exact = items.filter((item) => norm(item.name) === wanted || plural(norm(item.name)) === plural(wanted));
-  if (exact.length === 1) return exact[0];
-  const fits = items.filter((item) => norm(item.name).split(" ").some((word) => word.startsWith(plural(wanted))) || norm(item.name).startsWith(wanted));
-  return fits.length === 1 ? fits[0] : null;
+  return matchOne(name, (wanted, loose) => {
+    const exact = items.filter((item) => sameWords(norm(item.name), wanted, loose));
+    if (exact.length === 1) return exact[0];
+    if (exact.length > 1 || loose) return null;
+    const fits = items.filter((item) => norm(item.name).split(" ").some((word) => word.startsWith(plural(wanted))) || norm(item.name).startsWith(wanted));
+    return fits.length === 1 ? fits[0] : null;
+  });
 }
 
 const minor = (value: number) => Math.round(value * 100);
@@ -163,11 +255,26 @@ function readSale(text: string, catalog: Catalog, quick: boolean): Parsed | null
   const found = pairs(body);
   if (!found || !found.length) return null;
   const lines: ParsedLine[] = [];
-  for (const pair of found) {
+  let sum = 0;
+  for (const [index, pair] of found.entries()) {
+    // A number on its own after an item is the total they worked out: kept only if it's right.
+    if (!pair.name && index > 0 && lines.length && pair.unitPrice === null) {
+      if (index !== found.length - 1 || Math.round(pair.number * 100) !== sum) return null;
+      continue;
+    }
     const option = pair.name ? findOption(pair.name, catalog) : null;
     if (option) {
-      if (pair.unitPrice !== null && !option.priceOpen) return null;
-      lines.push({ optionId: option.id, ...(pair.amount ? { amountMinor: minor(pair.number) } : { quantity: pair.number }), ...(pair.unitPrice !== null ? { unitPriceMinor: minor(pair.unitPrice) } : {}) });
+      if (pair.unitPrice !== null && !option.priceOpen && minor(pair.unitPrice) !== option.priceMinor) return null;
+      const unitPrice = pair.unitPrice !== null && option.priceOpen ? minor(pair.unitPrice) : option.priceMinor;
+      let money = pair.amount;
+      // A bare 100 or more is money ("beef 500" is KSh 500), where it can't sensibly be a count.
+      if (!money && !pair.unit && pair.number >= 100) {
+        if (MEASURED.test(option.unit) || (unitPrice > 0 && minor(pair.number) >= unitPrice)) money = true;
+        else return null;
+      }
+      if (money && option.priceOpen && pair.unitPrice === null) return null;
+      lines.push({ optionId: option.id, ...(money ? { amountMinor: minor(pair.number) } : { quantity: pair.number }), ...(pair.unitPrice !== null && option.priceOpen ? { unitPriceMinor: minor(pair.unitPrice) } : {}) });
+      sum += money ? minor(pair.number) : Math.round(pair.number * unitPrice);
       continue;
     }
     // Not in the book: a quick sale, only when it's plainly money ("sold 1200 cash", "sold sukuma 60 cash").
@@ -175,6 +282,7 @@ function readSale(text: string, catalog: Catalog, quick: boolean): Parsed | null
     if (known || pair.unitPrice !== null) return null;
     if (!quick && !pair.amount) return null;
     lines.push({ name: pair.name ? pair.name.charAt(0).toUpperCase() + pair.name.slice(1) : "Sale", amountMinor: minor(pair.number) });
+    sum += minor(pair.number);
   }
   return { kind: "sale", lines, payment, mpesaCode, customer };
 }
@@ -198,12 +306,14 @@ export function readShopMessage(raw: string, catalog: Catalog): Parsed | null {
 
   const cancel = CANCEL_LAST.exec(text);
   if (cancel) {
-    const reason = cancel[4].replace(/^(because|coz|kwa sababu)\s+/, "").trim();
+    const reason = cancel[6].replace(/^(because|coz|kwa sababu)\s+/, "").trim();
     return reason.length >= 3 ? { kind: "cancel_last", reason: reason.charAt(0).toUpperCase() + reason.slice(1) } : null;
   }
 
   if (OPENING_START.test(text)) {
-    const counts = readCounts(text.replace(OPENING_START, ""), catalog);
+    const body = text.replace(OPENING_START, "").replace(/^count\b\s*/, "").trim();
+    if (!body) return { kind: "guide", flow: "opening", counts: [], cashMinor: null, tillMinor: null };
+    const counts = readCounts(body, catalog);
     return counts ? { kind: "counts", which: "opening", counts } : null;
   }
 
@@ -213,9 +323,12 @@ export function readShopMessage(raw: string, catalog: Catalog): Parsed | null {
     let tillMinor: number | null = null;
     body = body.replace(/\b(cash|kesh|taslimu)\s+(?:ksh\s+)?(\d+(?:\.\d+)?)\b/, (_match, _word, value) => { cashMinor = minor(Number(value)); return " "; });
     body = body.replace(/\b(mpesa|m-pesa|till)\s+(?:ksh\s+)?(\d+(?:\.\d+)?)\b/, (_match, _word, value) => { tillMinor = minor(Number(value)); return " "; });
-    const trimmed = body.replace(/\s+/g, " ").trim();
+    const trimmed = body.replace(/\s+/g, " ").replace(/^(the\s+)?(day|siku)\b\s*/, "").trim();
     const counts = trimmed ? readCounts(trimmed, catalog) : [];
     if (counts === null) return null;
+    // Anything missing (an item's count, the cash) is asked for, one question at a time.
+    const counted = new Set(counts.map((count) => count.itemId));
+    if (cashMinor === null || catalog.items.some((item) => item.active && !counted.has(item.id))) return { kind: "guide", flow: "close", counts, cashMinor, tillMinor };
     return { kind: "close", counts, cashMinor, tillMinor };
   }
 
@@ -248,4 +361,13 @@ export function readShopMessage(raw: string, catalog: Catalog): Parsed | null {
   // A sale: "sold …", or just "<item> <amount> <payment>" for something in the book.
   const quick = SALE_START.test(text);
   return readSale(text.replace(SALE_START, ""), catalog, quick);
+}
+
+const NONE = /^(0|none|nothing|finished|zero|hakuna|imeisha|zimeisha|sifuri|nil)$/;
+
+/** The one number in an answer ("12", "12.5 kg", "17,700", "nusu", "hakuna"), or null. */
+export function readNumber(text: string): number | null {
+  const plain = normalize(text).replace(/\b(kg|kgs|kilo|kilos|ksh|kes|sh|bob|shillings|pcs|pieces?|vipande|sahani|plates?|left|only|tu|iko|imebaki|zimebaki)\b|\/=/g, " ").replace(/\s+/g, " ").trim();
+  if (NONE.test(plain)) return 0;
+  return /^\d+(\.\d+)?$/.test(plain) ? Number(plain) : null;
 }

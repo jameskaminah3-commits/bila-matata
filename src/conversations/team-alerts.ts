@@ -53,7 +53,7 @@ export type AlertEvent =
   /** The team closed a chat: the addresses that asked for transcripts get it. */
   | { kind: "chat-closed"; sessionId: string }
   /** The shop book (src/shop): the day was closed (its takings and anything short), or a sale was cancelled. */
-  | { kind: "shop"; what: "closed" | "voided"; day: string; summary: string; urgent: boolean };
+  | { kind: "shop"; what: "closed" | "voided" | "not_closed"; day: string; summary: string; urgent: boolean };
 
 type Settings = { webPush: WebPushConfig | null; alertEmail: AlertEmailConfig | null; publicBaseUrl: string | null; graphVersion: string | null };
 let settings: Settings = { webPush: null, alertEmail: null, publicBaseUrl: null, graphVersion: null };
@@ -203,7 +203,7 @@ async function plan(business: Business, event: AlertEvent): Promise<{ people: Pe
       // The money side of the counter: for the people who run the business.
       return {
         people: people.filter(runsTheBusiness),
-        alert: { title: event.what === "closed" ? `Shop book closed for ${event.day}` : "A sale was cancelled", body: event.summary, sessionId: null, urgent: event.urgent, page: `shop/${event.what === "closed" ? "report" : "today"}` },
+        alert: { title: event.what === "closed" ? `Shop book closed for ${event.day}` : event.what === "not_closed" ? `Shop book not closed yet: ${event.day}` : "A sale was cancelled", body: event.summary, sessionId: null, urgent: event.urgent, page: `shop/${event.what === "closed" ? "report" : "today"}` },
         email: true,
       };
     default:
