@@ -1,0 +1,59 @@
+// The counter's short WhatsApp messages, read without the model (src/shop/words.ts).
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { readShopMessage } from "../../src/shop/words.ts";
+import type { Catalog } from "../../src/shop/store.ts";
+
+const item = (id: string, name: string, unit: string) => ({ id, name, unit, costMinor: null, lowLevel: null, active: true, position: 0 });
+const option = (id: string, stockItemId: string | null, name: string, kind: string, unit: string, priceMinor: number, priceOpen = false) => ({ id, stockItemId, name, kind, unit, priceMinor, uses: 1, priceOpen, active: true, position: 0 });
+const catalog: Catalog = {
+  items: [item("beef", "Beef", "kg"), item("goat", "Goat", "kg"), item("chicken", "Chicken", "piece")],
+  options: [
+    option("beef-r", "beef", "Beef", "retail", "kg", 75_000),
+    option("beef-w", "beef", "Beef wholesale", "wholesale", "kg", 68_000, true),
+    option("fry", "beef", "Beef fry plate", "cooked", "plate", 35_000),
+    option("goat-r", "goat", "Goat", "retail", "kg", 85_000),
+    option("chicken-r", "chicken", "Chicken", "retail", "piece", 65_000),
+  ],
+};
+const read = (text: string) => readShopMessage(text, catalog);
+
+test("a sale: the item, how much, and how it was paid", () => {
+  assert.deepEqual(read("beef 2 cash"), { kind: "sale", lines: [{ optionId: "beef-r", quantity: 2 }], payment: "cash", mpesaCode: null, customer: null });
+  assert.deepEqual(read("Sold beef 2kg cash."), read("beef 2 cash"));
+  assert.deepEqual(read("beef 1/2, goat ½ mpesa SLK4H7XQ2P"), { kind: "sale", lines: [{ optionId: "beef-r", quantity: 0.5 }, { optionId: "goat-r", quantity: 0.5 }], payment: "mpesa", mpesaCode: "SLK4H7XQ2P", customer: null });
+  assert.deepEqual(read("chickens 3 credit hotel baraka"), { kind: "sale", lines: [{ optionId: "chicken-r", quantity: 3 }], payment: "credit", mpesaCode: null, customer: "Hotel Baraka" });
+  assert.deepEqual(read("beef fry plate 4 m-pesa"), { kind: "sale", lines: [{ optionId: "fry", quantity: 4 }], payment: "mpesa", mpesaCode: null, customer: null });
+});
+
+test("by the money asked for, and a wholesale price agreed at the counter", () => {
+  assert.deepEqual(read("beef ya 500 cash")?.kind === "sale" && (read("beef ya 500 cash") as any).lines, [{ optionId: "beef-r", amountMinor: 50_000 }]);
+  assert.deepEqual((read("beef 500/= cash") as any).lines, [{ optionId: "beef-r", amountMinor: 50_000 }]);
+  assert.deepEqual((read("beef wholesale 30 @660 credit Mama Njeri") as any).lines, [{ optionId: "beef-w", quantity: 30, unitPriceMinor: 66_000 }]);
+  // A set price can't be changed in a message: Zaina asks instead.
+  assert.equal(read("beef 2 @500 cash"), null);
+});
+
+test("a quick sale with no item: only when it's plainly money", () => {
+  assert.deepEqual(read("sold 1200 cash"), { kind: "sale", lines: [{ name: "Sale", amountMinor: 120_000 }], payment: "cash", mpesaCode: null, customer: null });
+  assert.deepEqual((read("sold sukuma 60 mpesa") as any).lines, [{ name: "Sukuma", amountMinor: 6_000 }]);
+  // Without "sold", an unknown name is Zaina's to read.
+  assert.equal(read("sukuma 60 cash"), null);
+});
+
+test("counts, the close, deliveries, waste and money out", () => {
+  assert.deepEqual(read("Morning: beef 42, goat 18, chicken 25"), { kind: "counts", which: "opening", counts: [{ itemId: "beef", quantity: 42 }, { itemId: "goat", quantity: 18 }, { itemId: "chicken", quantity: 25 }] });
+  assert.deepEqual(read("close beef 12.5 goat 6 chicken 20 cash 17,700 mpesa 22600"), { kind: "close", counts: [{ itemId: "beef", quantity: 12.5 }, { itemId: "goat", quantity: 6 }, { itemId: "chicken", quantity: 20 }], cashMinor: 1_770_000, tillMinor: 2_260_000 });
+  assert.deepEqual(read("received beef 30 for 16500 cash"), { kind: "move", move: "received", itemId: "beef", quantity: 30, costMinor: 1_650_000, paidFrom: "cash" });
+  assert.deepEqual(read("waste beef 1.5kg"), { kind: "move", move: "waste", itemId: "beef", quantity: 1.5, costMinor: null, paidFrom: null });
+  assert.deepEqual(read("paid transport 300"), { kind: "expense", category: "Transport", amountMinor: 30_000, paidFrom: "cash" });
+  assert.deepEqual(read("paid rent 15000 owner"), { kind: "expense", category: "Rent", amountMinor: 1_500_000, paidFrom: "owner" });
+  assert.deepEqual(read("cancel last sale, wrong cut"), { kind: "cancel_last", reason: "Wrong cut" });
+});
+
+test("anything unsure goes to Zaina, never a guess", () => {
+  for (const text of ["how much did we sell today?", "beef 2", "pork 2 cash", "beef cash", "morning beef 42 pork 3", "beef 2 mpesa not-a-code", "cancel last sale", "change beef price to 800", "nimeuza nyama mbili"]) {
+    assert.equal(read(text), null, text);
+  }
+});

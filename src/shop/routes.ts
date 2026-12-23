@@ -25,14 +25,14 @@
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { requireBusinessRole, requirePlatformAdmin, requireStaff, ROLE_RANK, staffOf } from "../staff/auth.ts";
 import { anyBusinessById } from "../businesses/registry.ts";
-import { alertTeam } from "../conversations/team-alerts.ts";
+import { closingSummary, ksh, tell } from "./notify.ts";
 import type { Business } from "../db/schema.ts";
 import {
-  addDays, addExpense, addMove, closeDay, getBook, getCatalog, getDay, getPeriod, isDay, isId, localDay, recordSale, removeEntry, reopenDay, saveCounts, saveItem, saveOption, setBook, voidSale,
+  addDays, addExpense, dayRefusal, MAX_DAYS_BACK, addMove, closeDay, getBook, getCatalog, getDay, getPeriod, isDay, isId, localDay, recordSale, removeEntry, reopenDay, saveCounts, saveItem, saveOption, setBook, voidSale,
   type DayView, type ItemInput, type OptionInput, type Problem,
 } from "./store.ts";
 
-const MAX_DAYS_BACK = 92;
+
 const MAX_LINES = 30;
 const MAX_COUNTS = 200;
 
@@ -102,15 +102,7 @@ const access = (req: Request): Access => {
   return { manager: ROLE_RANK[context.role!] >= ROLE_RANK.manager, userId: context.user.id, business: context.business! };
 };
 
-/** Attendants: today, and yesterday until it's closed (a close after midnight). Managers: the last 92 days. */
-function dayAllowed(day: string, who: Access): string | null {
-  if (!isDay(day)) return "That isn't a date (YYYY-MM-DD).";
-  const today = localDay(who.business.timeZone);
-  if (day > today) return "That day hasn't come yet.";
-  const oldest = addDays(today, who.manager ? -MAX_DAYS_BACK : -1);
-  if (day < oldest) return who.manager ? `Days older than ${MAX_DAYS_BACK} days can't be changed.` : "You can write today's book (and yesterday's, until it's closed). Ask a manager to correct an older day.";
-  return null;
-}
+const dayAllowed = (day: string, who: Access) => dayRefusal(day, localDay(who.business.timeZone), who.manager);
 
 /** What an attendant sees of a day: their own sales and what's been counted, never what the book expects. */
 function forAttendant(view: DayView, userId: string) {
@@ -128,33 +120,6 @@ function forAttendant(view: DayView, userId: string) {
 }
 
 const forManager = (view: DayView) => ({ ...view, full: true as const });
-
-// ── Telling the owner ──
-
-const ksh = (minor: number) => `KSh ${Math.round(minor / 100).toLocaleString("en-US")}`;
-const amount = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 3 });
-
-export function closingSummary(view: DayView): { summary: string; anything: boolean } {
-  const r = view.reckoning;
-  const parts = [`Sales ${ksh(r.sales.totalMinor)} (cash ${ksh(r.sales.byPayment.cash)}, M-Pesa ${ksh(r.sales.byPayment.mpesa)}${r.sales.byPayment.credit ? `, credit ${ksh(r.sales.byPayment.credit)}` : ""}).`];
-  const cash = r.cash.differenceMinor;
-  if (cash !== null) parts.push(cash === 0 ? "Cash matches." : cash < 0 ? `Cash short ${ksh(-cash)}.` : `Cash over ${ksh(cash)}.`);
-  const mpesa = r.mpesa.differenceMinor;
-  if (mpesa !== null && mpesa !== 0) parts.push(mpesa < 0 ? `M-Pesa short ${ksh(-mpesa)}.` : `M-Pesa over ${ksh(mpesa)}.`);
-  const missing = r.items.filter((item) => (item.unrecorded ?? 0) > 0);
-  if (missing.length) parts.push(`Stock gone without a sale: ${missing.map((item) => `${item.name} ${amount(item.unrecorded!)} ${item.unit}${item.unrecordedMinor ? ` (${ksh(item.unrecordedMinor)})` : ""}`).join(", ")}.`);
-  const noMorning = r.items.filter((item) => item.opening === null).map((item) => item.name);
-  if (noMorning.length) parts.push(`No morning count for ${noMorning.join(", ")}.`);
-  const low = r.items.filter((item) => item.low).map((item) => item.name);
-  if (low.length) parts.push(`Running low: ${low.join(", ")}.`);
-  if (r.sales.voided.count) parts.push(`${r.sales.voided.count} sale${r.sales.voided.count === 1 ? "" : "s"} cancelled (${ksh(r.sales.voided.totalMinor)}).`);
-  if (view.closedByName) parts.push(`Closed by ${view.closedByName}.`);
-  return { summary: parts.join(" "), anything: r.toExplainMinor > 0 };
-}
-
-function tell(business: Business, event: { what: "closed" | "voided"; day: string; summary: string; urgent: boolean }) {
-  void alertTeam(business, { kind: "shop", ...event }).catch((error) => console.error(`[shop] ${business.id} alert failed:`, error));
-}
 
 // ── Routes ──
 
@@ -282,9 +247,17 @@ export function registerShopRoutes(app: Express, secret: string): void {
     const clientRef = body.client_ref === undefined || body.client_ref === null ? null : typeof body.client_ref === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(body.client_ref) ? body.client_ref : undefined;
     if (clientRef === undefined) return res.status(400).json({ error: "invalid_client_ref" });
     if (!Array.isArray(body.lines) || body.lines.length === 0 || body.lines.length > MAX_LINES) return res.status(400).json({ error: "invalid_lines", message: `A sale has 1 to ${MAX_LINES} lines.` });
-    const lines = [];
+    const lines: Array<{ optionId?: string; name?: string; quantity?: number; amountMinor?: number; unitPriceMinor?: number }> = [];
     for (const line of body.lines) {
-      if (!isId(line?.option_id)) return res.status(400).json({ error: "invalid_lines", message: "Each line needs an option_id." });
+      // A quick sale: no item, just the money and a few words for it.
+      if (line?.option_id === undefined || line?.option_id === null) {
+        const minor = shillings(line?.amount);
+        const name = optionalText(line?.name, 80);
+        if (!minor || Number.isNaN(minor) || name === false) return res.status(400).json({ error: "invalid_lines", message: "A quick sale needs the amount, in shillings (and a few words for it, up to 80 characters)." });
+        lines.push({ name: name ?? undefined, amountMinor: minor });
+        continue;
+      }
+      if (!isId(line.option_id)) return res.status(400).json({ error: "invalid_lines", message: "Each line needs an option_id, or an amount for a quick sale." });
       const byAmount = line.amount !== undefined && line.amount !== null && line.amount !== "";
       const entry: { optionId: string; quantity?: number; amountMinor?: number; unitPriceMinor?: number } = { optionId: line.option_id };
       if (byAmount) {

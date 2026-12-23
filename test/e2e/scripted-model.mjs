@@ -227,7 +227,9 @@ async function fakeGraph(url, init) {
       phoneNumberId: parts[1],
       to,
       id,
-      text: body.text?.body ?? null,
+      text: body.text?.body ?? body.interactive?.body?.text ?? null,
+      // WhatsApp's own buttons and lists: what a tap would send back.
+      ...(body.interactive ? { buttons: body.interactive.action?.buttons?.map((button) => button.reply?.title) ?? null, rows: body.interactive.action?.sections?.flatMap((section) => section.rows.map((row) => row.title)) ?? null } : {}),
       template: body.template ? { name: body.template.name, language: body.template.language?.code, parameters: body.template.components?.[0]?.parameters?.map((p) => p.text) ?? [] } : null,
     });
     return graphAnswer(200, { messaging_product: "whatsapp", contacts: [{ input: to, wa_id: to }], messages: [{ id }] });

@@ -1,0 +1,144 @@
+// The shop book on WhatsApp (src/shop/whatsapp.ts): the owner and an
+// attendant, each on their own linked number, keep the counter's day by
+// message. WhatsApp's own list and buttons; nothing saved until YES;
+// attendants see only their own sales; the close reaches the owner.
+
+import assert from "node:assert/strict";
+import { createHmac, randomBytes } from "node:crypto";
+import { after, before, test } from "node:test";
+import { apiFor, eventually, PASSWORD, startPlatform, type Api, type Platform } from "./harness.ts";
+
+const PORT = 5143;
+const BASE = `http://127.0.0.1:${PORT}`;
+const APP_SECRET = "shop-whatsapp-app-secret";
+const NUMBER_ID = "100200300555";
+const OWNER = "254700555111";
+const ATTENDANT = "254700555222";
+
+let platform: Platform;
+let api: Api;
+const tokens: Record<string, string> = {};
+const shop = (path: string, body?: unknown, token = tokens.owner, method = "POST") => api(method, `/v1/staff/businesses/nyama/shop${path}`, body, token);
+const raw64 = (tool: string, args: Record<string, unknown>) => `TEST:raw64 ${tool} ${Buffer.from(JSON.stringify(args)).toString("base64")}`;
+const sent = (to: string) => platform.log("whatsapp").filter((entry) => entry.to === to && (entry.kind === "text" || entry.kind === "interactive"));
+const ids: Record<string, string> = {};
+
+let counter = 0;
+/** A message to the business's WhatsApp number; resolves with what was sent back. */
+async function whatsapp(from: string, body: string): Promise<string> {
+  counter += 1;
+  const before = sent(from).length;
+  const payload = { object: "whatsapp_business_account", entry: [{ id: "900800700555", changes: [{ field: "messages", value: {
+    messaging_product: "whatsapp", metadata: { display_phone_number: "254700500555", phone_number_id: NUMBER_ID },
+    contacts: [{ profile: { name: "Someone" }, wa_id: from }],
+    messages: [{ from, id: `wamid.s-${counter}-${randomBytes(4).toString("hex")}`, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body } }],
+  } }] }] };
+  const raw = JSON.stringify(payload);
+  const response = await fetch(`${BASE}/v1/whatsapp/webhook`, { method: "POST", headers: { "content-type": "application/json", "x-hub-signature-256": `sha256=${createHmac("sha256", APP_SECRET).update(raw).digest("hex")}` }, body: raw });
+  assert.equal(response.status, 200);
+  await eventually(() => sent(from).length > before, `a reply to ${from}`);
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  return sent(from).slice(before).map((entry) => entry.text).join("\n");
+}
+const last = (to: string) => sent(to).at(-1)!;
+
+async function login(email: string) {
+  const response = await api("POST", "/v1/staff/login", { email, password: PASSWORD });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  return response.body.token as string;
+}
+
+before(async () => {
+  platform = await startPlatform({ port: PORT, env: { PUBLIC_BASE_URL: BASE, WHATSAPP_APP_SECRET: APP_SECRET, WHATSAPP_VERIFY_TOKEN: "verify-token-for-tests-555", WHATSAPP_BATCH_MS: "0" } });
+  api = apiFor(platform.base);
+  platform.cli("create-staff.ts", ["--email", "ops@example.com", "--name", "Ops", "--platform-admin"], { STAFF_PASSWORD: PASSWORD });
+  tokens.ops = await login("ops@example.com");
+  assert.equal((await api("POST", "/v1/platform/businesses", { id: "nyama", name: "Nyama Choice", tier: "full", business_type: "general", owner: { email: "nyama@example.com", name: "Mama Wairimu", password: PASSWORD } }, tokens.ops)).status, 201);
+  tokens.owner = await login("nyama@example.com");
+  assert.equal((await api("POST", "/v1/staff/businesses/nyama/members", { email: "juma@example.com", name: "Juma Attendant", password: PASSWORD, role: "agent" }, tokens.owner)).status, 201);
+  tokens.juma = await login("juma@example.com");
+  assert.equal((await api("PUT", "/v1/staff/businesses/nyama/whatsapp", { phone_number_id: NUMBER_ID, waba_id: "900800700555", access_token: "EAAG-test-token-0000000000" }, tokens.ops)).status, 200);
+  for (const [who, number] of [["owner", OWNER], ["juma", ATTENDANT]] as const) {
+    const code = (await api("POST", "/v1/staff/businesses/nyama/my-whatsapp", {}, tokens[who])).body.code;
+    assert.match(await whatsapp(number, `LINK ${code}`), /^Linked\. This number now manages Nyama Choice/);
+  }
+});
+
+after(async () => {
+  await platform?.stop();
+});
+
+test("off, nothing changes: MENU and a sale go to Zaina as before", async () => {
+  await whatsapp(ATTENDANT, "beef 2 cash");
+  assert.notEqual(last(ATTENDANT).kind, "interactive");
+});
+
+test("on: the owner sets up two items; MENU is WhatsApp's own list, a manager's longer than an attendant's", async () => {
+  assert.equal((await api("PATCH", "/v1/platform/businesses/nyama/shop-book", { enabled: true }, tokens.ops)).status, 200);
+  for (const [name, cost] of [["Beef", 550], ["Goat", 650]] as const) ids[name] = (await shop("/items", { name, unit: "kg", cost })).body.id;
+  ids.beef = (await shop("/options", { name: "Beef", kind: "retail", unit: "kg", price: 750, stock_item_id: ids.Beef })).body.id;
+  ids.goat = (await shop("/options", { name: "Goat", kind: "retail", unit: "kg", price: 850, stock_item_id: ids.Goat })).body.id;
+  await whatsapp(ATTENDANT, "menu");
+  const theirs = last(ATTENDANT);
+  assert.equal(theirs.kind, "interactive");
+  assert.ok(theirs.rows.includes("Today's sales") && theirs.rows.includes("Close the day") && !theirs.rows.includes("This week"), JSON.stringify(theirs.rows));
+  await whatsapp(OWNER, "Menu");
+  assert.ok(last(OWNER).rows.includes("This week"));
+  // A row tapped comes back as its title.
+  assert.match(await whatsapp(ATTENDANT, "Record a sale"), /beef 2 cash/);
+});
+
+test("the counter's day by message: each entry shown with YES and NO buttons, saved only on YES", async () => {
+  assert.match(await whatsapp(ATTENDANT, "morning beef 42 goat 18"), /Morning count, .*: Beef 42 kg, Goat 18 kg\./);
+  assert.deepEqual(last(ATTENDANT).buttons, ["YES", "NO"]);
+  assert.match(await whatsapp(ATTENDANT, "YES"), /Morning count saved/);
+
+  assert.match(await whatsapp(ATTENDANT, "beef 2 cash"), /Sale: Beef 2 kg × KSh 750 = KSh 1,500\.\nTotal KSh 1,500, cash\./);
+  assert.match(await whatsapp(ATTENDANT, "yes"), /^Saved: KSh 1,500\. Your sales today: KSh 1,500 from 1\./);
+  // By the money asked for, with the M-Pesa code; the same code twice is refused.
+  assert.match(await whatsapp(ATTENDANT, "beef ya 500 mpesa SLK4H7XQ2P"), /Total KSh 500, M-Pesa SLK4H7XQ2P/);
+  assert.match(await whatsapp(ATTENDANT, "YES"), /^Saved: KSh 500/);
+  await whatsapp(ATTENDANT, "goat 1 mpesa SLK4H7XQ2P");
+  assert.match(await whatsapp(ATTENDANT, "YES"), /^Not saved: M-Pesa code SLK4H7XQ2P is already on a sale/);
+  // NO saves nothing.
+  await whatsapp(ATTENDANT, "goat 1 cash");
+  assert.match(await whatsapp(ATTENDANT, "NO"), /Cancelled: nothing was changed/);
+  // A quick sale: just the money.
+  assert.match(await whatsapp(ATTENDANT, "sold 1200 cash"), /Sale: Sale: KSh 1,200/);
+  await whatsapp(ATTENDANT, "YES");
+  // Messier words go to Zaina, with the same tools and the same YES.
+  assert.match(await whatsapp(ATTENDANT, raw64("prepare_shop_expense", { category: "charcoal", amount: 300 })), /Money out: Charcoal KSh 300, from the drawer\./);
+  assert.match(await whatsapp(ATTENDANT, "YES"), /^Saved\./);
+  // Cancelling the last sale, with why; the owner hears.
+  assert.match(await whatsapp(ATTENDANT, "cancel last sale wrong amount"), /Cancel your sale at .*: Sale 1 sale, KSh 1,200 \(cash\)\.\nWhy: Wrong amount/);
+  assert.match(await whatsapp(ATTENDANT, "YES"), /Cancelled\. The owner has been told\./);
+});
+
+test("today: an attendant sees their own sales; the owner, the drawer and the stock", async () => {
+  const theirs = await whatsapp(ATTENDANT, "Today's sales");
+  assert.match(theirs, /Your sales today: KSh 2,000 from 2\./);
+  assert.doesNotMatch(theirs, /drawer|should be left/i);
+  const owners = await whatsapp(OWNER, "Today's sales");
+  assert.match(owners, /Today so far: sales KSh 2,000 from 2\./);
+  // No float set: 1,500 cash less 300 charcoal.
+  assert.match(owners, /The drawer should hold KSh 1,200/);
+  assert.match(owners, /Should be left: Beef 39\.333 kg, Goat 18 kg/);
+});
+
+test("the close by message; the owner's WhatsApp gets the day's report; the week's profit", async () => {
+  assert.match(await whatsapp(OWNER, "ON"), /WhatsApp alerts for Nyama Choice are on/);
+  assert.match(await whatsapp(ATTENDANT, "close beef 39"), /Count what's left of Goat too|cash in the drawer/i);
+  assert.match(await whatsapp(ATTENDANT, "close beef 39 goat 18 cash 1100"), /Close .*:\nLeft: Beef 39 kg, Goat 18 kg\.\nCash in the drawer KSh 1,100\./);
+  const closed = await whatsapp(ATTENDANT, "YES");
+  assert.match(closed, /is closed\. Thank you: the owner has the day's report\. Your sales: KSh 2,000 from 2\./);
+  assert.doesNotMatch(closed, /short/);
+  await eventually(() => sent(OWNER).some((entry) => /Shop book closed/.test(entry.text ?? "") && /Cash short KSh 100/.test(entry.text ?? "")), "the owner's closing report on WhatsApp");
+  // Closed: nothing more goes in from WhatsApp either.
+  await whatsapp(ATTENDANT, "beef 1 cash");
+  assert.match(await whatsapp(ATTENDANT, "YES"), /^Not saved: .* is closed/);
+  const week = await whatsapp(OWNER, "This week");
+  assert.match(week, /This week \(1 day, 1 closed\): sales KSh 2,000\./);
+  // 3 kg of beef left the shop at 550: 2,000 − 1,650 − 300 charcoal.
+  assert.match(week, /Profit KSh 50/);
+  assert.match(week, /To explain: cash short KSh 100/);
+});

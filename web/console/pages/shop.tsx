@@ -97,7 +97,10 @@ export function ShopPage(props: { businessId: string; role: Role; tab: string | 
 
 // ── Sell: the counter ──
 
-type CartLine = { key: string; option: Option; mode: "quantity" | "amount"; value: string; price: string };
+type CartLine = { key: string; option: Option; mode: "quantity" | "amount"; value: string; price: string; label?: string };
+/** A sale by its money alone, for what isn't in the book: the smallest shop's whole counter. */
+const QUICK: Option = { id: "", stockItemId: null, name: "Quick sale", kind: "other", unit: "sale", priceMinor: 0, uses: 1, priceOpen: false, active: true, position: 0 };
+const isQuick = (option: Option) => option.id === "";
 type Queued = { day: string; body: Record<string, unknown>; label: string; problem?: string };
 
 function useQueue(businessId: string, onSent: () => void) {
@@ -162,9 +165,6 @@ function SellTab(props: { businessId: string; shop: Extract<Shop, { enabled: tru
   const queue = useQueue(props.businessId, () => void props.reload());
   const refresh = async () => { await props.reload(); if (day !== shop.today) await dayView.reload(); };
 
-  if (!items.length && !options.length) {
-    return <Empty title="Nothing to sell yet" icon="ledger">{props.manager ? "Add what the shop holds and the ways it sells each under Set up." : "A manager adds what the shop sells under Set up."}</Empty>;
-  }
   if (!view) return <p className="muted">Loading…</p>;
   const openingDone = items.length > 0 && items.every((item) => view.counts.opening[item.id] !== undefined);
 
@@ -179,6 +179,9 @@ function SellTab(props: { businessId: string; shop: Extract<Shop, { enabled: tru
       ) : null}
       {day !== shop.today ? (
         <p className="shop-banner">Writing {dayLabel(day)}'s book. <button type="button" className="link" onClick={() => setDayChoice(null)}>Back to today</button></p>
+      ) : null}
+      {!items.length && !options.length ? (
+        <p className="shop-banner">Record each sale by its money with Quick sale. {props.manager ? "To count stock too, add what the shop holds under Set up." : "A manager can add the shop's items under Set up."}</p>
       ) : null}
       {queue.queue.length ? <QueueNotice queue={queue.queue} onDrop={queue.drop} onRetry={() => void queue.flush()} /> : null}
       {view.closed ? (
@@ -260,7 +263,7 @@ function Counter(props: { businessId: string; day: string; options: Option[]; it
 
   const add = (option: Option) => {
     setDone(null);
-    setCart([...cart, { key: ref(), option, mode: "quantity", value: "", price: String(option.priceMinor / 100) }]);
+    setCart([...cart, { key: ref(), option, mode: isQuick(option) ? "amount" : "quantity", value: "", price: String(option.priceMinor / 100), label: "" }]);
   };
   const update = (key: string, change: Partial<CartLine>) => setCart(cart.map((line) => (line.key === key ? { ...line, ...change } : line)));
   const priceOf = (line: CartLine) => (line.option.priceOpen && line.price !== "" ? Math.round(Number(line.price) * 100) : line.option.priceMinor);
@@ -277,13 +280,13 @@ function Counter(props: { businessId: string; day: string; options: Option[]; it
       client_ref: ref(), payment,
       mpesa_code: payment === "mpesa" && code.trim() ? code.trim().toUpperCase() : undefined,
       customer: customer.trim() || undefined,
-      lines: cart.map((line) => ({
+      lines: cart.map((line) => isQuick(line.option) ? { name: line.label?.trim() || "Sale", amount: Number(line.value) } : ({
         option_id: line.option.id,
         ...(line.mode === "amount" ? { amount: Number(line.value) } : { quantity: Number(line.value) }),
         ...(line.option.priceOpen ? { unit_price: priceOf(line) / 100 } : {}),
       })),
     };
-    const label = `${cart.map((line) => line.option.name).join(", ")}, ${ksh(total)} ${payment === "mpesa" ? "M-Pesa" : payment}`;
+    const label = `${cart.map((line) => (isQuick(line.option) ? line.label?.trim() || "Quick sale" : line.option.name)).join(", ")}, ${ksh(total)} ${payment === "mpesa" ? "M-Pesa" : payment}`;
     try {
       await api("POST", businessPath(props.businessId, `/shop/days/${props.day}/sales`), body);
       setDone(`Sold: ${label}.`);
@@ -319,6 +322,15 @@ function Counter(props: { businessId: string; day: string; options: Option[]; it
           </div>
         </div>
       ))}
+      <div className="stack-tight">
+        {groups.length ? <p className="shop-kind">Anything else</p> : null}
+        <div className="shop-tiles">
+          <button type="button" className="shop-tile shop-tile-quick" onClick={() => add(QUICK)}>
+            <strong>Quick sale</strong>
+            <span>Any amount, no stock</span>
+          </button>
+        </div>
+      </div>
       {cart.length ? (
         <div className="shop-cart stack-tight">
           {cart.map((line) => (
@@ -328,6 +340,12 @@ function Counter(props: { businessId: string; day: string; options: Option[]; it
                 <span className="shop-line-total">{ksh(totalOf(line))}</span>
                 <button type="button" className="icon-button" aria-label={`Remove ${line.option.name}`} onClick={() => setCart(cart.filter((entry) => entry.key !== line.key))}>×</button>
               </div>
+              {isQuick(line.option) ? (
+                <div className="shop-quick">
+                  <span className="shop-input-unit"><em>KSh</em><input inputMode="decimal" value={line.value} placeholder="1200" aria-label="Amount, in shillings" onChange={(event) => update(line.key, { value: event.target.value.replace(/[^0-9.]/g, "") })} /></span>
+                  <input className="shop-quick-name" value={line.label ?? ""} maxLength={80} placeholder="What was it? (optional)" aria-label="What was sold (optional)" onChange={(event) => update(line.key, { label: event.target.value })} />
+                </div>
+              ) : <>
               <div className="segmented small" role="radiogroup" aria-label="Sell by">
                 <button type="button" role="radio" aria-checked={line.mode === "quantity"} className={line.mode === "quantity" ? "on" : ""} onClick={() => update(line.key, { mode: "quantity", value: "" })}>By {line.option.unit}</button>
                 <button type="button" role="radio" aria-checked={line.mode === "amount"} className={line.mode === "amount" ? "on" : ""} onClick={() => update(line.key, { mode: "amount", value: "" })}>By money</button>
@@ -348,6 +366,7 @@ function Counter(props: { businessId: string; day: string; options: Option[]; it
               {line.option.priceOpen ? (
                 <label className="shop-price">Price per {line.option.unit} <span className="shop-input-unit"><em>KSh</em><input inputMode="decimal" value={line.price} onChange={(event) => update(line.key, { price: event.target.value.replace(/[^0-9.]/g, "") })} /></span></label>
               ) : null}
+              </>}
             </div>
           ))}
           <div className="shop-pay">

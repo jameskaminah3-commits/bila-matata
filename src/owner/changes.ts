@@ -26,7 +26,7 @@ import { getOrderSettings, validateOrderSettings } from "../orders/settings.ts";
 import { addWhatsOn, checkWhatsOn, listWhatsOn, localDay, removeWhatsOn, whenOf } from "../whats-on/whats-on.ts";
 import { createPriceItem, getPriceItem, listPriceItems, priceText, updatePriceItem, validatePriceItem, type PriceItemValues } from "../prices/price-list.ts";
 
-export type ChangeKind = "price" | "stock" | "new_item" | "closed_days" | "delivery_area" | "whats_on";
+export type ChangeKind = "price" | "stock" | "new_item" | "closed_days" | "delivery_area" | "whats_on" | "shop";
 export const CHANGE_MINUTES = 30;
 const OPEN_ORDER = "('requested', 'awaiting_payment', 'confirmed', 'out_for_delivery', 'ready_for_collection')";
 
@@ -288,5 +288,8 @@ export async function applyChange(business: Business, change: PendingChange, use
       await updateBusinessSettings(business.id, { orderSettings: checked.value }, userId);
       return { ok: true, message: p.action === "remove" ? `Done: no more deliveries to ${p.area}.` : p.action === "add" ? `Done: you now deliver to ${p.area}.` : `Done: delivery to ${p.area} is now ${p.feeMinor ? money(p.feeMinor, "KES") : "free"}.` };
     }
+    case "shop":
+      // The shop book's entries are saved by src/shop/whatsapp.ts, with the person's own role.
+      return { ok: false, message: "That's a shop book entry: confirm it on WhatsApp. Nothing was changed." };
   }
 }

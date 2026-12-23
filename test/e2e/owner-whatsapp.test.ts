@@ -32,7 +32,7 @@ let agent = "";
 const staff = (method: string, route: string, body?: unknown, token = owner) => api(method, `/v1/staff/businesses/kibanda${route}`, body, token);
 const raw64 = (tool: string, args: Record<string, unknown>) => `TEST:raw64 ${tool} ${Buffer.from(JSON.stringify(args)).toString("base64")}`;
 const ids: Record<string, string> = {};
-const texts = (to: string) => platform.log("whatsapp").filter((entry) => entry.to === to && entry.kind === "text").map((entry) => entry.text as string);
+const texts = (to: string) => platform.log("whatsapp").filter((entry) => entry.to === to && (entry.kind === "text" || entry.kind === "interactive")).map((entry) => entry.text as string);
 const price = async (name: string) => ((await staff("GET", "/price-list")).body.items as any[]).find((item) => item.name === name);
 
 let counter = 0;
@@ -89,7 +89,9 @@ test("the owner links their own number with a code from the dashboard; a wrong c
 
 test("\"Change the price of chicken to 450\": prepared with what it affects, applied only on YES", async () => {
   const prepared = await whatsapp(OWNER, raw64("prepare_price_change", { item_id: ids.Chicken, price: 450 }));
-  assert.match(prepared, /Change the price of Chicken: KSh 400 per plate → KSh 450 per plate\.\nZaina quotes the new price from now on\. No open orders include it\.\n\nReply YES to apply it or NO to cancel \(within 30 minutes\)\./);
+  assert.match(prepared, /Change the price of Chicken: KSh 400 per plate → KSh 450 per plate\.\nZaina quotes the new price from now on\. No open orders include it\.\n\nTap YES to apply it, or NO to cancel \(within 30 minutes\)\./);
+  // WhatsApp's own YES and NO buttons: a tap sends their title, as typing it would.
+  assert.deepEqual(platform.log("whatsapp").filter((entry) => entry.to === OWNER && entry.kind === "interactive").at(-1).buttons, ["YES", "NO"]);
   assert.equal((await price("Chicken")).price, 400, "nothing changes before YES");
   assert.equal(await whatsapp(OWNER, "Yes"), "Done: Chicken is now KSh 450 per plate.");
   assert.equal((await price("Chicken")).price, 450);

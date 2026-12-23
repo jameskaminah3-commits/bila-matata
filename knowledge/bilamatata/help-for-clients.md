@@ -72,6 +72,8 @@ The shop book records the counter's day for a business with staff, such as a but
 - Attendants see only their own sales, not the cash or stock the book expects, so their counts are honest. A sale is cancelled with a reason, never deleted, and the owner is told.
 - Managers and owners see Today (live) and Report: sales, the cash expected against what was counted, stock that left without a sale, and profit per item and per week once each item has a cost.
 - When a day is closed, the owners and managers get the day's report as an alert.
+- A small shop with no items set up can still record each sale by its money with Quick sale.
+- On WhatsApp: each team member links their own number (Settings → Manage from WhatsApp), then writes to the business's own WhatsApp number. MENU opens a list (today's sales, record a sale, morning count, stock in or waste, money out, close the day, cancel a sale; managers also get this week and add an item). Short messages work instantly: "beef 2 cash", "beef ya 500 mpesa" with the M-Pesa code, "beef 3 credit Hotel Baraka", "sold 1200 cash", "morning beef 42 goat 18", "received beef 30 for 16500 cash", "waste beef 1.5", "paid transport 300", "cancel last sale wrong cut", "close beef 12 goat 6 cash 17700". Zaina also understands it said other ways, in English or Swahili. Each entry is shown back with YES and NO buttons and saved only on YES. The same rules apply as in the dashboard: attendants see only their own sales, and the owner gets the closing report.
 
 ## Plan and billing
 

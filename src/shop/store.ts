@@ -40,6 +40,31 @@ export function addDays(day: string, days: number): string {
 
 export const isDay = (value: unknown): value is string => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0, 10) === value;
 
+export const MAX_DAYS_BACK = 92;
+
+/** Attendants: today, and yesterday until it's closed (a close after midnight). Managers: the last 92 days. Null when allowed. */
+export function dayRefusal(day: string, today: string, manager: boolean): string | null {
+  if (!isDay(day)) return "That isn't a date (YYYY-MM-DD).";
+  if (day > today) return "That day hasn't come yet.";
+  const oldest = addDays(today, manager ? -MAX_DAYS_BACK : -1);
+  if (day < oldest) return manager ? `Days older than ${MAX_DAYS_BACK} days can't be changed.` : "You can write today's book (and yesterday's, until it's closed). Ask a manager to correct an older day.";
+  return null;
+}
+
+/** Zaina's online orders on a day (src/orders): beside the counter's sales, never mixed into its cash. */
+export async function onlineOrders(businessId: string, timeZone: string, day: string): Promise<{ count: number; totalMinor: number; paidMinor: number }> {
+  return inBusiness(async (_db, client) => {
+    const { rows: [row] } = await client.query(
+      `select
+         (select count(*)::int from orders where business_id = $1 and created_at >= ($2::date::timestamp at time zone $3) and created_at < (($2::date + 1)::timestamp at time zone $3) and status not in ('cancelled', 'expired')) as count,
+         (select coalesce(sum(total_minor), 0) from orders where business_id = $1 and created_at >= ($2::date::timestamp at time zone $3) and created_at < (($2::date + 1)::timestamp at time zone $3) and status not in ('cancelled', 'expired')) as total,
+         (select coalesce(sum(amount_minor), 0) from payments where business_id = $1 and order_id is not null and status = 'succeeded' and settled_at >= ($2::date::timestamp at time zone $3) and settled_at < (($2::date + 1)::timestamp at time zone $3)) as paid`,
+      [businessId, day, timeZone],
+    );
+    return { count: row.count, totalMinor: Number(row.total), paidMinor: Number(row.paid) };
+  }, businessId);
+}
+
 // ── The book's switch ──
 
 export async function getBook(businessId: string): Promise<Book> {
@@ -257,8 +282,12 @@ export type SaleInput = {
   payment: Sale["payment"];
   mpesaCode: string | null;
   customer: string | null;
-  lines: Array<{ optionId: string; quantity?: number; amountMinor?: number; unitPriceMinor?: number }>;
+  /** A way it sells (optionId), or a quick sale with no item: its words and the money (name, amountMinor). */
+  lines: Array<{ optionId?: string; name?: string; quantity?: number; amountMinor?: number; unitPriceMinor?: number }>;
 };
+
+/** A quick sale's line: no item, so no stock; just what was sold, in their words, and the money. */
+export const QUICK_KIND = "other";
 
 export async function recordSale(businessId: string, day: string, input: SaleInput, userId: string): Promise<{ ok: true; id: string; totalMinor: number; repeated: boolean } | Problem> {
   return inBusiness(async (_db, client) => {
@@ -268,10 +297,17 @@ export async function recordSale(businessId: string, day: string, input: SaleInp
     }
     const row = await writableDay(client, businessId, day);
     if ("ok" in row) return row;
-    const { rows: found } = await client.query("select id, stock_item_id, name, kind, unit, price_minor, uses, price_open, active from shop_sell_options where business_id = $1 and id = any($2::uuid[])", [businessId, input.lines.map((line) => line.optionId)]);
+    const { rows: found } = await client.query("select id, stock_item_id, name, kind, unit, price_minor, uses, price_open, active from shop_sell_options where business_id = $1 and id = any($2::uuid[])", [businessId, input.lines.flatMap((line) => (line.optionId ? [line.optionId] : []))]);
     const byId = new Map(found.map((option) => [option.id, option]));
     const priced = [];
     for (const line of input.lines) {
+      if (!line.optionId) {
+        // A quick sale: the money, with the trader's own words for it.
+        if (!line.amountMinor || line.amountMinor <= 0) return problem(400, "invalid_amount", "A quick sale needs the amount.");
+        const name = (line.name ?? "").replace(/\s+/g, " ").trim().slice(0, 80) || "Sale";
+        priced.push({ option: { id: null, name, kind: QUICK_KIND, unit: "sale", price_minor: line.amountMinor, stock_item_id: null }, quantity: 1, unitPriceMinor: line.amountMinor, totalMinor: line.amountMinor, stockUsed: 0 });
+        continue;
+      }
       const option = byId.get(line.optionId);
       if (!option || !option.active) return problem(400, "invalid_option", "One of those isn't for sale in this book any more. Refresh and try again.");
       if (line.unitPriceMinor !== undefined && !option.price_open && line.unitPriceMinor !== Number(option.price_minor)) {

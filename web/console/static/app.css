@@ -1232,3 +1232,7 @@ a.card.customer-row:hover { border-color: var(--brand); }
   .shop-sales li > :last-child { grid-column: 2 / -1; justify-self: start; }
   .shop-figure strong { font-size: 19px; }
 }
+
+/* Shop book: the quick sale, by its money alone */
+.shop-tile-quick { border-style: dashed; }
+.shop-quick-name { flex: 1 1 180px; min-width: 0; font-size: 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); }

@@ -93,6 +93,42 @@ export async function sendText(target: GraphTarget, to: string, body: string): P
   }));
 }
 
+/**
+ * Reply buttons, WhatsApp's own (up to 3): a tap comes back as a message
+ * holding the button's title, so "YES" and "NO" work like typing them.
+ */
+export async function sendButtons(target: GraphTarget, to: string, body: string, buttons: Array<{ id: string; title: string }>): Promise<GraphResult<Sent>> {
+  return sentFrom(await call("POST", messagesUrl(target), target.accessToken, {
+    messaging_product: "whatsapp",
+    recipient_type: "individual",
+    to,
+    type: "interactive",
+    interactive: {
+      type: "button",
+      body: { text: body.slice(0, 1024) },
+      action: { buttons: buttons.slice(0, 3).map((button) => ({ type: "reply", reply: { id: button.id.slice(0, 256), title: button.title.slice(0, 20) } })) },
+    },
+  }));
+}
+
+/** A list to choose from, WhatsApp's own (up to 10 rows): a tap comes back as a message holding the row's title. */
+export async function sendList(target: GraphTarget, to: string, body: string, button: string, rows: Array<{ id: string; title: string; description?: string }>): Promise<GraphResult<Sent>> {
+  return sentFrom(await call("POST", messagesUrl(target), target.accessToken, {
+    messaging_product: "whatsapp",
+    recipient_type: "individual",
+    to,
+    type: "interactive",
+    interactive: {
+      type: "list",
+      body: { text: body.slice(0, 1024) },
+      action: {
+        button: button.slice(0, 20),
+        sections: [{ title: "Choose", rows: rows.slice(0, 10).map((row) => ({ id: row.id.slice(0, 200), title: row.title.slice(0, 24), ...(row.description ? { description: row.description.slice(0, 72) } : {}) })) }],
+      },
+    },
+  }));
+}
+
 export async function sendTemplate(
   target: GraphTarget,
   to: string,

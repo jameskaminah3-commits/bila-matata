@@ -24,7 +24,9 @@ import { getBusinessSettings } from "../businesses/settings.ts";
 import { businessCapabilities } from "../capabilities/of-business.ts";
 import type { WhatsappContext } from "../channels/whatsapp/context.ts";
 import { splitMessage, toWhatsappText } from "../channels/whatsapp/format.ts";
-import { sendText } from "../channels/whatsapp/graph.ts";
+import { sendButtons, sendList, sendText } from "../channels/whatsapp/graph.ts";
+import { applyShopChange, runShopTool, SHOP_INSTRUCTIONS, shopDeclarations, shopFor, shopReply } from "../shop/whatsapp.ts";
+import type { Catalog as ShopCatalog } from "../shop/store.ts";
 import { connectionFor } from "../channels/whatsapp/numbers.ts";
 import type { InboundMessage } from "../channels/whatsapp/webhook.ts";
 import type { Business } from "../db/schema.ts";
@@ -103,6 +105,39 @@ async function reply(ctx: WhatsappContext, business: Business, staff: Staff | nu
   if (staff) await remember(business.id, staff.userId, "zaina", text, null);
 }
 
+const confirmQuestion = () => `Reply YES to apply it or NO to cancel (within ${CHANGE_MINUTES} minutes).`;
+
+/** A change to confirm, with WhatsApp's own YES and NO buttons; typed YES or NO works the same. */
+async function replyConfirm(ctx: WhatsappContext, business: Business, staff: Staff, address: string, lead: string, summary: string): Promise<void> {
+  const connection = await connectionFor(business.id);
+  if (!connection) return;
+  const target = { version: ctx.whatsapp.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken };
+  const body = `${lead ? `${lead}\n\n` : ""}${summary}\n\nTap YES to apply it, or NO to cancel (within ${CHANGE_MINUTES} minutes).`;
+  const shown = toWhatsappText(body);
+  if (shown.length <= 1024) {
+    const sent = await sendButtons(target, address, shown, [{ id: "change-yes", title: "YES" }, { id: "change-no", title: "NO" }]);
+    if (sent.ok) {
+      await remember(business.id, staff.userId, "zaina", body, null);
+      return;
+    }
+  }
+  // Too long for buttons, or they weren't accepted: the same words, to type YES or NO.
+  return reply(ctx, business, staff, address, `${lead ? `${lead}\n\n` : ""}${summary}\n\n${confirmQuestion()}`);
+}
+
+/** WhatsApp's own list to choose from; a plain list of the rows if it isn't accepted. */
+async function replyList(ctx: WhatsappContext, business: Business, staff: Staff, address: string, body: string, rows: Array<{ id: string; title: string; description: string }>): Promise<void> {
+  const connection = await connectionFor(business.id);
+  if (!connection) return;
+  const target = { version: ctx.whatsapp.graphVersion, phoneNumberId: connection.phoneNumberId, accessToken: connection.accessToken };
+  const sent = await sendList(target, address, toWhatsappText(body), "Open menu", rows);
+  if (sent.ok) {
+    await remember(business.id, staff.userId, "zaina", `${body}\n${rows.map((row) => `• ${row.title}`).join("\n")}`, null);
+    return;
+  }
+  return reply(ctx, business, staff, address, `${body}\n${rows.map((row) => `• ${row.title}: ${row.description}`).join("\n")}\nSend one of these.`);
+}
+
 /** Keeps a message; false when WhatsApp sent this one before. */
 async function remember(businessId: string, userId: string, role: "owner" | "zaina", content: string, messageId: string | null): Promise<boolean> {
   return inBusiness(async (_db, client) => (await client.query(
@@ -145,7 +180,10 @@ async function linkFrom(ctx: WhatsappContext, business: Business, address: strin
   }
   const staff = await staffForNumber(business.id, address);
   await openAlertWindow(business.id, address).catch((error) => console.error("[owner] alert window not kept:", error));
-  await reply(ctx, business, staff, address, `Linked. This number now manages ${business.name} with Zaina. Try "How many orders today?" or "Change the price of chicken to 450". Nothing changes until you reply YES.`);
+  const shop = staff ? await shopFor(business, staff) : null;
+  await reply(ctx, business, staff, address, shop
+    ? `Linked. This number now keeps ${business.name}'s shop book with Zaina. Send MENU to start, or a sale like "${shop.options.find((option) => option.active)?.name.toLowerCase() ?? "sold 1200"} ${shop.options.length ? "2 " : ""}cash". Nothing is saved until you tap YES.`
+    : `Linked. This number now manages ${business.name} with Zaina. Try "How many orders today?" or "Change the price of chicken to 450". Nothing changes until you reply YES.`);
 }
 
 async function answerOwner(ctx: WhatsappContext, business: Business, staff: Staff, message: InboundMessage): Promise<void> {
@@ -173,6 +211,15 @@ async function answerOwner(ctx: WhatsappContext, business: Business, staff: Staf
       await decide(business.id, change.id, "cancelled", "Cancelled by NO");
       return reply(ctx, business, staff, address, "Cancelled: nothing was changed.");
     }
+    // The shop book's entries: an attendant saves their own (src/shop/whatsapp.ts checks what each needs).
+    if (change.kind === "shop") {
+      const result = await applyShopChange(business, change.payload, staff, change.id).catch((error) => {
+        console.error(`[owner] ${business.id}: saving a shop book entry failed:`, error);
+        return { ok: false, message: "Something went wrong, so nothing was saved. Please try again, or use the dashboard." };
+      });
+      await decide(business.id, change.id, result.ok ? "applied" : "failed", result.message);
+      return reply(ctx, business, staff, address, result.message);
+    }
     if (ROLE_RANK[staff.role as keyof typeof ROLE_RANK] < ROLE_RANK.manager) {
       await decide(business.id, change.id, "failed", "Needs a manager");
       return reply(ctx, business, staff, address, "Only a manager or the owner can make changes. Nothing was changed.");
@@ -185,8 +232,22 @@ async function answerOwner(ctx: WhatsappContext, business: Business, staff: Staf
     return reply(ctx, business, staff, address, result.message);
   }
 
-  const answer = await runAssistant(ctx, business, staff);
-  return reply(ctx, business, staff, address, answer);
+  // The shop book, where it's on: the menu, its read-outs and the counter's short messages, without the model.
+  const shop = await shopFor(business, staff);
+  if (shop) {
+    const answered = await shopReply(business, staff, text, shop);
+    if (answered?.kind === "menu") return replyList(ctx, business, staff, address, answered.body, answered.rows);
+    if (answered?.kind === "text") return reply(ctx, business, staff, address, answered.text);
+    if (answered?.kind === "prepared") {
+      if (!answered.prepared.ok) return reply(ctx, business, staff, address, answered.prepared.message);
+      await savePending(business.id, staff.userId, answered.prepared);
+      return replyConfirm(ctx, business, staff, address, "", answered.prepared.summary);
+    }
+  }
+
+  const answer = await runAssistant(ctx, business, staff, shop);
+  if (answer.summary) return replyConfirm(ctx, business, staff, address, answer.text, answer.summary);
+  return reply(ctx, business, staff, address, answer.text);
 }
 
 // ── Zaina as the team's assistant ─────────────────────────────────────
@@ -228,7 +289,14 @@ async function periodBounds(business: Business, period: string): Promise<{ from:
   }, business.id);
 }
 
-async function runTool(business: Business, staff: Staff, name: string, args: any, made: { summary: string | null }): Promise<unknown> {
+async function runTool(business: Business, staff: Staff, name: string, args: any, made: { summary: string | null }, shop: ShopCatalog | null = null): Promise<unknown> {
+  if (shop && (name === "shop_book" || name.startsWith("prepare_shop_"))) {
+    const { result, prepared } = await runShopTool(business, staff, name, args, shop);
+    if (!prepared) return result;
+    await savePending(business.id, staff.userId, prepared);
+    made.summary = prepared.summary;
+    return { ok: true, prepared: prepared.summary, next_step: "Tell them in one short line what you've prepared. The summary and the YES/NO buttons are added by the system: don't repeat them, and never say it's saved." };
+  }
   if (PREPARERS[name]) {
     if (ROLE_RANK[staff.role as keyof typeof ROLE_RANK] < ROLE_RANK.manager) return { ok: false, error: "needs_manager", message: "Only a manager or the owner can make changes." };
     const prepared = await PREPARERS[name](business, args);
@@ -286,7 +354,7 @@ async function runTool(business: Business, staff: Staff, name: string, args: any
   return { ok: false, error: "unknown_tool" };
 }
 
-async function systemPrompt(business: Business, staff: Staff): Promise<string> {
+async function systemPrompt(business: Business, staff: Staff, shop: ShopCatalog | null): Promise<string> {
   const settings = await getBusinessSettings(business.id);
   const { enabled } = await businessCapabilities(business);
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: business.timeZone }).format(new Date());
@@ -298,18 +366,19 @@ async function systemPrompt(business: Business, staff: Staff): Promise<string> {
     "When they ask to change something, find what it applies to (find_items for an item's id) and prepare it with the matching prepare_ tool. Nothing changes until they reply YES: never say a change is done. One change at a time.",
     "Today's specials, events and offers (\"Karaoke tonight from 8pm\", \"Today's special: grilled tilapia 1200\", \"Live band every Friday\"): prepare_whats_on, with their words as the text (only tidied: capitals, spelling, KSh before a price). Tonight or today is today's date; a weekday is the next one, or every week when they say every. To take one down, find it with whats_on.",
     ROLE_RANK[staff.role as keyof typeof ROLE_RANK] < ROLE_RANK.manager ? "They can ask questions but can't make changes: changes need a manager or the owner." : "",
+    shop ? SHOP_INSTRUCTIONS : "",
     "If something can't be done here (photos, rooms, staff, payments), say where in the dashboard it is. Reply briefly, in their language (English or Swahili).",
   ].filter(Boolean).join("\n");
 }
 
-async function runAssistant(ctx: WhatsappContext, business: Business, staff: Staff): Promise<string> {
+async function runAssistant(ctx: WhatsappContext, business: Business, staff: Staff, shop: ShopCatalog | null): Promise<{ text: string; summary: string | null }> {
   const history = await inBusiness(async (_db, client) => (await client.query<{ role: string; content: string }>(
     "select role, content from (select id, role, content from owner_messages where business_id = $1 and user_id = $2 order by id desc limit 12) t order by id", [business.id, staff.userId])).rows, business.id);
   const contents: any[] = history.map((row) => ({ role: row.role === "owner" ? "user" : "model", parts: [{ text: row.content }] }));
   const made = { summary: null as string | null };
   let text = "";
   try {
-    const config = { systemInstruction: await systemPrompt(business, staff), tools: [{ functionDeclarations: declarations }] };
+    const config = { systemInstruction: await systemPrompt(business, staff, shop), tools: [{ functionDeclarations: shop ? [...declarations, ...shopDeclarations] : declarations }] };
     for (let round = 0; round < 4; round += 1) {
       const thinking = thinkingConfigFor(ctx.engine.model, ctx.engine.thinking);
       const request = { model: ctx.engine.model, contents, config: { ...(round < 3 ? config : { systemInstruction: config.systemInstruction }), ...thinking } };
@@ -326,7 +395,7 @@ async function runAssistant(ctx: WhatsappContext, business: Business, staff: Sta
       contents.push(content);
       const parts: any[] = [];
       for (const part of calls) {
-        const result = await runTool(business, staff, part.functionCall.name, part.functionCall.args ?? {}, made).catch((error) => {
+        const result = await runTool(business, staff, part.functionCall.name, part.functionCall.args ?? {}, made, shop).catch((error) => {
           console.error(`[owner] ${business.id}: ${part.functionCall.name} failed:`, error);
           return { ok: false, error: "failed" };
         });
@@ -339,8 +408,8 @@ async function runAssistant(ctx: WhatsappContext, business: Business, staff: Sta
     text = "Sorry, I couldn't do that just now. Please try again in a minute.";
   }
   // The change and its question come from the server, word for word, whatever the model said.
-  if (made.summary) text = `${text ? `${text}\n\n` : ""}${made.summary}\n\nReply YES to apply it or NO to cancel (within ${CHANGE_MINUTES} minutes).`;
-  return text || "Sorry, I didn't get that. You can ask about today's orders, or tell me a price, stock or delivery change.";
+  if (made.summary) return { text, summary: made.summary };
+  return { text: text || (shop ? "Sorry, I didn't get that. Send MENU to see what I can do, or a sale like \"beef 2 cash\"." : "Sorry, I didn't get that. You can ask about today's orders, or tell me a price, stock or delivery change."), summary: null };
 }
 
 /** The team's tools, for the studio's help chat in the dashboard (src/studio/client-help.ts): the same checks, the same pending changes. */
