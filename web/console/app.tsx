@@ -457,7 +457,7 @@ function Console(props: { me: Me; route: Route; reloadMe: () => Promise<void> })
   let content: JSX.Element;
   if (page === "platform" && admin) content = <PlatformPage tab={route.id} sub={route.sub ?? null} onChanged={() => void refreshAttention()} />;
   else if (!businessId || !role) content = <div className="page"><p className="message error">You don't work for this business.</p></div>;
-  else if (page === "setup") content = <SetupPage businessId={businessId} role={role} onLive={() => void props.reloadMe()} onOfferChanged={() => void offer.reload()} />;
+  else if (page === "setup") content = <SetupPage businessId={businessId} role={role} onLive={() => void props.reloadMe()} onOfferChanged={() => { void offer.reload(); void shopBook.reload(); }} />;
   else if (page === "bookings" && shows("bookings")) content = <BookingsPage businessId={businessId} role={role} bookingId={route.id} books={books} />;
   else if (page === "services" && times && atLeast(role, "manager")) content = <ServicesPage businessId={businessId} role={role} kinds={[...(books.services ? (["service"] as const) : []), ...(books.tables ? (["table"] as const) : [])]} />;
   else if (page === "rooms" && books.rooms && atLeast(role, "manager")) content = <RoomsPage businessId={businessId} role={role} />;
@@ -470,7 +470,7 @@ function Console(props: { me: Me; route: Route; reloadMe: () => Promise<void> })
   else if (page === "whats-on" && businessType !== "custom") content = <WhatsOnPage businessId={businessId} role={role} />;
   else if (page === "knowledge") content = <KnowledgePage businessId={businessId} role={role} />;
   else if (page === "reports" && atLeast(role, "manager")) content = <ReportsPage key={route.id ?? "reports"} businessId={businessId} month={route.id ?? null} />;
-  else if (page === "settings" && atLeast(role, "manager")) content = <SettingsPage key={route.id ?? "settings"} businessId={businessId} role={role} me={me} businessType={businessType} books={books} orders={takesOrders} menuOnly={menuOnly} tab={route.id} onBusinessChanged={() => void props.reloadMe()} onOfferChanged={() => void offer.reload()} />;
+  else if (page === "settings" && atLeast(role, "manager")) content = <SettingsPage key={route.id ?? "settings"} businessId={businessId} role={role} me={me} businessType={businessType} books={books} orders={takesOrders} menuOnly={menuOnly} tab={route.id} onBusinessChanged={() => void props.reloadMe()} onOfferChanged={() => { void offer.reload(); void shopBook.reload(); }} />;
   else if (page === "team" && atLeast(role, "manager")) content = <TeamPage businessId={businessId} role={role} me={me} />;
   else if (page === "support") content = <SupportPage businessId={businessId} role={role} threadId={route.id} onChanged={() => void refreshCounts()} />;
   else content = <InboxPage businessId={businessId} role={role} me={me} chatId={route.page === "inbox" ? route.id : null} counts={counts} onChanged={refreshCounts} />;

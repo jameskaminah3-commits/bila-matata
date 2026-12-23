@@ -27,6 +27,8 @@ import { requireBusinessRole, requirePlatformAdmin, requireStaff, ROLE_RANK, sta
 import { anyBusinessById } from "../businesses/registry.ts";
 import { closingSummary, ksh, tell } from "./notify.ts";
 import type { Business } from "../db/schema.ts";
+import { getBusinessSettings } from "../businesses/settings.ts";
+import { defaultIndustry, type Industry } from "../engine/playbooks.ts";
 import {
   addDays, addExpense, dayRefusal, MAX_DAYS_BACK, addMove, closeDay, getBook, getCatalog, getDay, getPeriod, isDay, isId, localDay, recordSale, removeEntry, reopenDay, saveCounts, saveItem, saveOption, setBook, voidSale,
   type DayView, type ItemInput, type OptionInput, type Problem,
@@ -123,6 +125,9 @@ const forManager = (view: DayView) => ({ ...view, full: true as const });
 
 // ── Routes ──
 
+/** The trades that keep stock and cash at a counter: the book is offered first to them, and never switched on by itself. */
+const USUAL_FOR = new Set<Industry>(["shop", "restaurant"]);
+
 export function registerShopRoutes(app: Express, secret: string): void {
   const staff = requireStaff(secret);
   const base = "/v1/staff/businesses/:businessId/shop";
@@ -152,9 +157,25 @@ export function registerShopRoutes(app: Express, secret: string): void {
   };
 
   // Whether it's on: the dashboard shows its page only then.
+  // Whether this business uses the book, and whether it's usual for its trade (offered first in Settings).
   app.get(`${base}/status`, staff, requireBusinessRole("viewer"), async (req, res, next) => {
     try {
-      res.json({ enabled: (await getBook(access(req).business.id)).enabled });
+      const business = access(req).business;
+      const [book, settings] = await Promise.all([getBook(business.id), getBusinessSettings(business.id)]);
+      res.json({ enabled: book.enabled, usual: USUAL_FOR.has(settings?.industry ?? defaultIndustry(business.businessType)) });
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  // A business switches the book on when it needs it (managers and owners); switched off, its records are kept and hidden.
+  app.put(`${base}/status`, staff, requireBusinessRole("manager"), json, async (req, res, next) => {
+    try {
+      if (typeof req.body?.enabled !== "boolean") return res.status(400).json({ error: "invalid_enabled", message: "enabled is true or false." });
+      const business = access(req).business;
+      const book = await setBook(business.id, { enabled: req.body.enabled });
+      console.log(`[shop] ${business.id}: the shop book was switched ${book.enabled ? "on" : "off"} by ${staffOf(req).user.id}`);
+      res.json({ enabled: book.enabled });
     } catch (error) {
       next(error);
     }

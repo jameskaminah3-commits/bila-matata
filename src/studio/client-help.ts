@@ -137,7 +137,7 @@ const rank = (role: string) => ROLE_RANK[role as keyof typeof ROLE_RANK] ?? 0;
 export async function clientFacts(client: Business, userId: string, person: Person, surface: "dashboard" | "whatsapp" = "dashboard"): Promise<string> {
   const [settings, counts, number, alerts, kept, facts] = await Promise.all([
     getBusinessSettings(client.id),
-    inBusiness(async (_db, db) => (await db.query<{ items: number; sections: number; without_photo: number; waiting_chats: number; orders_need_you: number; callbacks: number; alert_addresses: number; team: Record<string, number> | null }>(
+    inBusiness(async (_db, db) => (await db.query<{ items: number; sections: number; without_photo: number; waiting_chats: number; orders_need_you: number; callbacks: number; alert_addresses: number; team: Record<string, number> | null; shop_book: boolean; shop_open_days: number }>(
       `select
          (select count(*)::int from price_items where business_id = $1 and status = 'active') as items,
          (select count(distinct lower(coalesce(section, '')))::int from price_items where business_id = $1 and status = 'active') as sections,
@@ -146,8 +146,11 @@ export async function clientFacts(client: Business, userId: string, person: Pers
          (select count(*)::int from orders where business_id = $1 and (status = 'requested' or conflict is not null)) as orders_need_you,
          (select count(*)::int from leads where business_id = $1 and kind = 'callback' and status = 'new') as callbacks,
          (select count(*)::int from notification_recipients where business_id = $1) as alert_addresses,
-         (select json_object_agg(role, n) from (select role, count(*)::int as n from staff_memberships where business_id = $1 group by role) r) as team`,
-      [client.id])).rows[0], client.id),
+         (select json_object_agg(role, n) from (select role, count(*)::int as n from staff_memberships where business_id = $1 group by role) r) as team,
+         coalesce((select enabled from shop_books where business_id = $1), false) as shop_book,
+         (select count(*)::int from shop_days where business_id = $1 and closed_at is null and day < (now() at time zone $2)::date
+            and exists (select 1 from shop_sales s where s.day_id = shop_days.id and s.voided_at is null)) as shop_open_days`,
+      [client.id, client.timeZone])).rows[0], client.id),
     getNumber(client.id).catch(() => null),
     whatsappAlertState(client.id, userId).catch(() => null),
     listKeptPictures(client.id).catch(() => null),
@@ -170,6 +173,14 @@ export async function clientFacts(client: Business, userId: string, person: Pers
     rank(person.role) >= ROLE_RANK.agent
       ? `- Waiting now: ${counts.waiting_chats} chat${counts.waiting_chats === 1 ? "" : "s"} for the team, ${counts.orders_need_you} order${counts.orders_need_you === 1 ? "" : "s"} needing the team, ${counts.callbacks} callback${counts.callbacks === 1 ? "" : "s"} to make.`
       : `- Waiting now: ${counts.waiting_chats} chat${counts.waiting_chats === 1 ? "" : "s"} for the team.`,
+    // The shop book, as their role uses it: attendants their own sales; managers the day, shortages and profit.
+    !counts.shop_book
+      ? `- Shop book (stock, sales and cash at the counter): off. ${rank(person.role) >= ROLE_RANK.manager ? "They can switch it on in Settings → What you offer → Run the business, if they keep stock and cash at a counter." : "A manager or the owner can switch it on."}`
+      : rank(person.role) >= ROLE_RANK.manager
+        ? `- Shop book: on. Sell, Today, Report and Set up are under Shop book; on WhatsApp the team sends MENU to the business's number.${counts.shop_open_days ? ` ${counts.shop_open_days} earlier day${counts.shop_open_days === 1 ? " has" : "s have"} sales but wasn't closed.` : ""}`
+        : rank(person.role) >= ROLE_RANK.agent
+          ? "- Shop book: on. They record their own sales under Shop book → Sell, or on WhatsApp (MENU, then sales like \"beef 2 cash\"); the morning count and the close ask one question at a time. They don't see the cash or stock the book expects."
+          : "- Shop book: on, for attendants and managers.",
   ];
   const manager = ROLE_RANK[person.role as keyof typeof ROLE_RANK] >= ROLE_RANK.manager;
   const first = asData(person.name.split(" ")[0], 40);

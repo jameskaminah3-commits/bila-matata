@@ -42,13 +42,21 @@ after(async () => {
   await platform?.stop();
 });
 
-test("off for every business until Bila Matata turns it on", async () => {
+test("off until a business needs it: its manager or owner switches it on; Bila Matata can too", async () => {
   assert.deepEqual((await api("GET", shop(), undefined, tokens.butcher)).body, { enabled: false });
   assert.equal((await api("POST", shop("/items"), { name: "Beef", unit: "kg" }, tokens.butcher)).status, 404);
-  // A business can't turn it on for itself.
+  // Offered first to a shop (its trade, from setup); never switched on by itself.
+  assert.deepEqual((await api("GET", shop("/status"), undefined, tokens.butcher)).body, { enabled: false, usual: false });
+  assert.equal((await api("PUT", "/v1/staff/businesses/butcher/interview", { industry: "shop", answers: {} }, tokens.butcher)).status, 200);
+  assert.deepEqual((await api("GET", shop("/status"), undefined, tokens.butcher)).body, { enabled: false, usual: true });
+  // An attendant can't switch it, nor the platform's own switch.
+  assert.equal((await api("PUT", shop("/status"), { enabled: true }, tokens.wanjiku)).status, 403);
   assert.equal((await api("PATCH", "/v1/platform/businesses/butcher/shop-book", { enabled: true }, tokens.butcher)).status, 403);
+  assert.deepEqual((await api("PUT", shop("/status"), { enabled: true }, tokens.butcher)).body, { enabled: true });
   assert.equal((await api("PATCH", "/v1/platform/businesses/butcher/shop-book", { enabled: true }, tokens.ops)).status, 200);
+  // Another business is untouched, and can't switch this one.
   assert.equal((await api("GET", "/v1/staff/businesses/rival/shop", undefined, tokens.rival)).body.enabled, false);
+  assert.equal((await api("PUT", shop("/status"), { enabled: false }, tokens.rival)).status, 404);
 });
 
 test("managers set what the shop holds and the ways it sells; attendants can't", async () => {

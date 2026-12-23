@@ -61,9 +61,9 @@ These are under **Settings**, then **QR code & link** (business cards under **Bu
 
 Orders and bookings appear in the dashboard as they arrive, with alerts to the team. Customers pay the business directly: by its own payment link, or by its M-Pesa till or Paybill shown on the menu, cards and posters. Zaina and Bila Matata never collect or hold a business's customer payments.
 
-## The shop book (for businesses where the studio turned it on)
+## The shop book (for businesses that switch it on)
 
-The shop book records the counter's day for a business with staff, such as a butchery. It appears as "Shop book" in the dashboard only once the Bila Matata team turns it on; a client who wants it asks under Help & support.
+The shop book records the counter's day for a business with staff, such as a butchery. Every workspace shows only what that business needs: a manager or the owner switches the shop book on in Settings → What you offer → Run the business (it's marked "Usual for you" for shops and restaurants), and "Shop book" then appears in the menu. Switched off, its records are kept. On the Menu plan, the Bila Matata team switches it on. Each person sees only what their role allows: viewers don't see it; attendants get Sell; managers and owners get Today, Report and Set up too.
 
 - Set up (managers and owners): add what the shop holds and counts (Beef in kg), then the ways each is sold, with prices: retail, wholesale (the price can be agreed at the counter), cooked (a beef fry plate uses 0.25 kg), and services with no stock. Set the cash float left in the drawer each morning.
 - Sell (attendants): do the morning count before the first sale, then each sale is a few taps: the item, the amount (by weight, or by the money the customer asks for), and Cash, M-Pesa (with its code) or Credit (with the customer's name). Sales made without a signal wait on the phone and send themselves later, never twice.

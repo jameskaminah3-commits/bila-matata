@@ -50,6 +50,7 @@ export function OfferSetup(props: { businessId: string; role: Role; onChanged?: 
   return (
     <div className="stack">
       {offer.data ? <WhatYouOffer businessId={props.businessId} offer={offer.data} manager={manager} onSaved={changed} /> : <ErrorLine error={offer.error} />}
+      <RunTheBusiness businessId={props.businessId} manager={manager} onChanged={() => props.onChanged?.()} />
       {manager && offer.data ? <DescribeYourBusiness businessId={props.businessId} offer={offer.data} onApplied={changed} /> : null}
     </div>
   );
@@ -94,6 +95,41 @@ function WhatYouOffer(props: { businessId: string; offer: OfferView; manager: bo
             await api("PUT", businessPath(props.businessId, "/capabilities"), { enabled });
             props.onSaved();
           }, "Saved. Zaina works this way from her next message.")}>Save what you offer</Button>
+        </div>
+      ) : null}
+      <Message message={action.message} />
+    </section>
+  );
+}
+
+/** The team's own tools, switched on when the business needs them: the shop book (src/shop). */
+function RunTheBusiness(props: { businessId: string; manager: boolean; onChanged: () => void }) {
+  const status = useLoad(() => api<{ enabled: boolean; usual: boolean }>("GET", businessPath(props.businessId, "/shop/status")), [props.businessId]);
+  const action = useAction();
+  if (!status.data) return <ErrorLine error={status.error} />;
+  const on = status.data.enabled;
+  const flip = (enabled: boolean) => void action.run(async () => {
+    await api("PUT", businessPath(props.businessId, "/shop/status"), { enabled });
+    await status.reload();
+    props.onChanged();
+  }, enabled ? "The shop book is on: it's in the menu. Add what the shop holds under Shop book → Set up." : "The shop book is off. Its records are kept; switch it back on any time.");
+  return (
+    <section className="card stack-tight" data-testid="run-the-business">
+      <h2>Run the business</h2>
+      <p className="small muted">Tools for your team, not your customers. Switch on what your business needs; each person sees only what their role allows.</p>
+      <div className="offer-option">
+        <span>
+          <strong>Shop book</strong>
+          {status.data.usual ? <span className="chip">Usual for you</span> : null}
+          {on ? <span className="chip">On</span> : null}
+          <span className="small muted block">Stock, sales and cash from the morning count to the close, at the counter or on WhatsApp. Attendants record their own sales; managers see the day, shortages and profit; the owner gets each day's report.</span>
+        </span>
+      </div>
+      {props.manager ? (
+        <div className="actions start">
+          {on
+            ? <Button busy={action.busy} onClick={() => { if (window.confirm("Switch off the shop book? It leaves everyone's menu, including on WhatsApp. Its records are kept.")) flip(false); }}>Switch off</Button>
+            : <Button kind="primary" busy={action.busy} onClick={() => flip(true)} data-testid="shop-book-on">Switch on the shop book</Button>}
         </div>
       ) : null}
       <Message message={action.message} />
