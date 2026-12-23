@@ -33,7 +33,7 @@ import {
   addDays, addExpense, addMove, closeDay, dayRefusal, getBook, getCatalog, getDay, getPeriod, localDay, onlineWaiting, recordSale, saveCounts, saveItem, saveOption, settleOnline, voidSale,
   type Catalog, type DayView,
 } from "./store.ts";
-import { findItem, findOption, normalize, readNumber, readShopMessage, type Parsed, type ParsedLine } from "./words.ts";
+import { findItem, findOption, normalize, readNumber, readPayment, readShopMessage, type Parsed, type ParsedLine } from "./words.ts";
 
 export type Lang = "en" | "sw";
 export type ShopStaff = { userId: string; name: string; role: string; lang?: Lang | null };
@@ -91,30 +91,39 @@ const countsText = (catalog: Catalog, counts: Array<{ itemId: string; quantity: 
 
 type Settle = { saleId: string; reference: string | null; payment: "cash" | "mpesa" };
 
+/** Each line of a sale as it'll be saved ("Pork (cooked) 0.154 kg × KSh 650 = KSh 100"), and the total; or why it can't be. */
+function saleText(staff: ShopStaff, lines: ParsedLine[], catalog: Catalog): { parts: string[]; total: number } | Prepared {
+  const parts: string[] = [];
+  let total = 0;
+  for (const line of lines) {
+    if (!line.optionId) {
+      parts.push(`${line.name ?? "Sale"}: ${ksh(line.amountMinor ?? 0)}`);
+      total += line.amountMinor ?? 0;
+      continue;
+    }
+    const option = catalog.options.find((entry) => entry.id === line.optionId && entry.active);
+    if (!option) return refuse("not_in_book", tr(staff, "That isn't for sale in the shop book.", "Hicho hakiuzwi kwenye daftari la duka."));
+    if (line.unitPriceMinor !== undefined && !option.priceOpen) return refuse("price_fixed", tr(staff, `${option.name} sells at its set price, ${ksh(option.priceMinor)} per ${option.unit}.`, `${option.name} inauzwa kwa bei yake, ${ksh(option.priceMinor)} kwa ${option.unit}.`));
+    const price = priceLine(option, line);
+    if (!price) return refuse("invalid_quantity", tr(staff, `How much ${option.name}?`, `${option.name} ngapi?`));
+    total += price.totalMinor;
+    // Ways that share a name say which one: "Pork (wholesale)".
+    const twin = catalog.options.some((entry) => entry.active && entry.id !== option.id && entry.name.trim().toLowerCase() === option.name.trim().toLowerCase());
+    const label = twin ? `${option.name} (${tr(staff, option.kind, KIND_SW[option.kind] ?? option.kind)})` : option.name;
+    parts.push(`${label} ${amount(price.quantity)} ${option.unit} × ${ksh(price.unitPriceMinor)} = ${ksh(price.totalMinor)}`);
+  }
+  return { parts, total };
+}
+
 export async function prepareShop(business: Business, staff: ShopStaff, parsed: Exclude<Parsed, { kind: "guide" }>, catalog: Catalog, dayGiven?: string, settles: Settle[] = []): Promise<Prepared> {
   const day = dayGiven ?? await dayFor(business, parsed.kind === "close");
   const kind = "shop" as const;
   switch (parsed.kind) {
     case "sale": {
-      const parts: string[] = [];
-      let total = 0;
-      for (const line of parsed.lines) {
-        if (!line.optionId) {
-          parts.push(`${line.name ?? "Sale"}: ${ksh(line.amountMinor ?? 0)}`);
-          total += line.amountMinor ?? 0;
-          continue;
-        }
-        const option = catalog.options.find((entry) => entry.id === line.optionId && entry.active);
-        if (!option) return refuse("not_in_book", tr(staff, "That isn't for sale in the shop book.", "Hicho hakiuzwi kwenye daftari la duka."));
-        if (line.unitPriceMinor !== undefined && !option.priceOpen) return refuse("price_fixed", tr(staff, `${option.name} sells at its set price, ${ksh(option.priceMinor)} per ${option.unit}.`, `${option.name} inauzwa kwa bei yake, ${ksh(option.priceMinor)} kwa ${option.unit}.`));
-        const price = priceLine(option, line);
-        if (!price) return refuse("invalid_quantity", tr(staff, `How much ${option.name}?`, `${option.name} ngapi?`));
-        total += price.totalMinor;
-        // Ways that share a name say which one: "Pork (wholesale)".
-        const twin = catalog.options.some((entry) => entry.active && entry.id !== option.id && entry.name.trim().toLowerCase() === option.name.trim().toLowerCase());
-        const label = twin ? `${option.name} (${tr(staff, option.kind, KIND_SW[option.kind] ?? option.kind)})` : option.name;
-        parts.push(`${label} ${amount(price.quantity)} ${option.unit} × ${ksh(price.unitPriceMinor)} = ${ksh(price.totalMinor)}`);
-      }
+      if (parsed.payment === null) return refuse("payment_required", tr(staff, "How was it paid? Add cash, mpesa or credit.", "Imelipwa vipi? Ongeza cash, mpesa au deni."));
+      const sold = saleText(staff, parsed.lines, catalog);
+      if ("ok" in sold) return sold;
+      const { parts, total } = sold;
       if (parsed.payment === "credit" && !parsed.customer) return refuse("customer_required", tr(staff, "Who owes it? A sale on credit needs their name.", "Nani anadaiwa? Mauzo ya deni yanahitaji jina lake."));
       return {
         ok: true, kind,
@@ -216,7 +225,42 @@ type Guide = {
 };
 export type GuideStep =
   | { kind: "ask"; prepared: Extract<Prepared, { ok: true }>; buttons?: Array<{ id: string; title: string }> }
-  | { kind: "done"; prepared: Prepared };
+  | { kind: "done"; prepared: Prepared }
+  /** Saved straight away: the tap that answered was the confirmation (how a sale was paid). */
+  | { kind: "apply"; prepared: Prepared };
+
+// ── A sale sent without how it was paid: one tap asks it, and saves it ──
+
+type PayGuide = { action: "guide"; flow: "pay"; day: string; lines: ParsedLine[]; sale: string };
+const payButtons = (staff: ShopStaff) => [{ id: "pay-cash", title: tr(staff, "Cash", "Taslimu") }, { id: "pay-mpesa", title: "M-Pesa" }, { id: "change-no", title: tr(staff, "Cancel", "Hapana") }];
+
+/** "cooked pork 100": the sale worked out at the set price, and how it was paid asked with buttons. */
+async function askPayment(business: Business, staff: ShopStaff, parsed: Extract<Parsed, { kind: "sale" }>, catalog: Catalog): Promise<GuideStep> {
+  const sold = saleText(staff, parsed.lines, catalog);
+  if ("ok" in sold) return { kind: "done", prepared: sold };
+  const day = await dayFor(business, false);
+  const sale = tr(staff, `Sale: ${sold.parts.join("; ")}.\nTotal ${ksh(sold.total)}.`, `Mauzo: ${sold.parts.join("; ")}.\nJumla ${ksh(sold.total)}.`);
+  const guide: PayGuide = { action: "guide", flow: "pay", day, lines: parsed.lines, sale };
+  return payQuestion(staff, guide, "");
+}
+
+function payQuestion(staff: ShopStaff, guide: PayGuide, lead: string): GuideStep {
+  const summary = `${lead ? `${lead}\n\n` : ""}${guide.sale}\n${tr(staff,
+    "How was it paid? Tap Cash or M-Pesa to save it. For credit, send \"credit\" and their name.",
+    "Imelipwa vipi? Bonyeza Taslimu au M-Pesa kuhifadhi. Kwa deni, tuma \"deni\" na jina lake.")}`;
+  return { kind: "ask", prepared: { ok: true, kind: "shop", payload: guide, summary }, buttons: payButtons(staff) };
+}
+
+async function answerPay(business: Business, staff: ShopStaff, guide: PayGuide, text: string, catalog: Catalog): Promise<GuideStep | null> {
+  const paid = readPayment(text);
+  if (!paid) {
+    // Something else they meant to send: the question ends, and it's read as usual.
+    if (readShopMessage(text, catalog) || MENU_WORDS.test(text) || keywordRow(text, staff)) return null;
+    return payQuestion(staff, guide, tr(staff, "Cash, M-Pesa, or credit with a name, please.", "Taslimu, M-Pesa, au deni na jina, tafadhali."));
+  }
+  if (paid.payment === "credit" && !paid.customer) return payQuestion(staff, guide, tr(staff, "Who owes it? Send \"credit\" and their name, like: credit Hotel Baraka.", "Nani anadaiwa? Tuma \"deni\" na jina lake, kama: deni Hotel Baraka."));
+  return { kind: "apply", prepared: await prepareShop(business, staff, { kind: "sale", lines: guide.lines, ...paid }, catalog, guide.day) };
+}
 
 const SKIP = /^(skip|ruka|sina|sijui|no statement)$/;
 const PAID_CASH = /^(cash|kash|kesh|taslimu|in cash)$/;
@@ -286,6 +330,7 @@ async function next(business: Business, staff: ShopStaff, guide: Guide, catalog:
 
 /** Their answer to the question waiting; null when the message is something else (a sale, the menu), which ends the questions. */
 export async function answerGuide(business: Business, staff: ShopStaff, payload: unknown, text: string, catalog: Catalog): Promise<GuideStep | null> {
+  if ((payload as { flow?: string }).flow === "pay") return answerPay(business, staff, payload as PayGuide, text, catalog);
   const guide = payload as Guide;
   const value = readNumber(text);
   if (guide.queue.length && value !== null) {
@@ -566,6 +611,7 @@ export async function shopReply(business: Business, staff: ShopStaff, text: stri
   const parsed = readShopMessage(text, catalog);
   if (!parsed) return null;
   if (parsed.kind === "guide") return startGuide(business, staff, parsed, catalog);
+  if (parsed.kind === "sale" && parsed.payment === null) return askPayment(business, staff, parsed, catalog);
   return { kind: "prepared", prepared: await prepareShop(business, staff, parsed, catalog) };
 }
 
@@ -588,6 +634,7 @@ async function rowText(business: Business, staff: ShopStaff, id: string, catalog
         "Send each sale as it happens:",
         `• ${example(catalog)}`,
         `• ${first} ya 500 mpesa SLK4H7XQ2P (by the money, with the M-Pesa code)`,
+        `• ksh 100 ${first} (by the money: Zaina works out the ${catalog.options.find((option) => option.active && option.stockItemId)?.unit ?? "kg"}, then tap Cash or M-Pesa)`,
         `• ${first} 3 credit Hotel Baraka (who owes it)`,
         "• sold 1200 cash (just the money)",
         ways.length ? `On sale: ${ways.join(", ")}.` : "",
@@ -596,6 +643,7 @@ async function rowText(business: Business, staff: ShopStaff, id: string, catalog
         "Tuma kila mauzo yanapotokea:",
         `• ${example(catalog)}`,
         `• ${first} ya 500 mpesa SLK4H7XQ2P (kwa pesa, na code ya M-Pesa)`,
+        `• ksh 100 ${first} (kwa pesa: Zaina anahesabu ${catalog.options.find((option) => option.active && option.stockItemId)?.unit ?? "kg"}, kisha bonyeza Taslimu au M-Pesa)`,
         `• ${first} 3 deni Hotel Baraka (nani anadaiwa)`,
         "• nimeuza 1200 cash (pesa tu)",
         ways.length ? `Vinavyouzwa: ${ways.join(", ")}.` : "",

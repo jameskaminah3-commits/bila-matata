@@ -28,7 +28,8 @@ import type { Catalog } from "./store.ts";
 export type Payment = "cash" | "mpesa" | "credit";
 export type ParsedLine = { optionId?: string; name?: string; quantity?: number; amountMinor?: number; unitPriceMinor?: number };
 export type Parsed =
-  | { kind: "sale"; lines: ParsedLine[]; payment: Payment; mpesaCode: string | null; customer: string | null }
+  // payment null: the sale was sent without it ("cooked pork 100"), so it's asked with one tap.
+  | { kind: "sale"; lines: ParsedLine[]; payment: Payment | null; mpesaCode: string | null; customer: string | null }
   | { kind: "counts"; which: "opening"; counts: Array<{ itemId: string; quantity: number }> }
   | { kind: "close"; counts: Array<{ itemId: string; quantity: number }>; cashMinor: number | null; tillMinor: number | null }
   | { kind: "move"; move: "received" | "waste" | "own_use"; itemId: string; quantity: number; costMinor: number | null; paidFrom: "cash" | "mpesa" | "owner" | "credit" | null }
@@ -50,8 +51,10 @@ const CANCEL_LAST = /^(cancel|undo|futa)\s+(the\s+)?(last|ya mwisho)(\s+(sale|ma
 const UNITS = new Set(["kg", "kgs", "kilo", "kilos", "g", "pc", "pcs", "piece", "pieces", "plate", "plates", "sqft", "sq", "ft", "l", "litre", "litres", "liter", "liters", "lita", "bunch", "bunches", "sheet", "sheets", "crate", "crates", "bag", "bags", "job", "trip", "sahani", "kipande", "vipande", "pande", "mfuko", "mafungu", "fungu"]);
 /** Units that are weighed or measured: a bare number of 100 or more on these is money. */
 const MEASURED = /^(kg|g|l|litre|liter|ml|m|metre|meter|sqft|sq ft|ft)$/;
-const AMOUNT_BEFORE = new Set(["ya", "for", "worth", "ksh", "kes", "sh", "shs", "bei"]);
-const AMOUNT_AFTER = new Set(["bob", "shillings", "shilingi", "/=", "ksh", "kes"]);
+const AMOUNT_BEFORE = new Set(["ya", "for", "worth", "ksh", "kshs", "kes", "sh", "shs", "bei"]);
+const AMOUNT_AFTER = new Set(["bob", "shillings", "shilingi", "/=", "ksh", "kshs", "kes"]);
+/** Money said first: "ksh 100 cooked pork". */
+const CURRENCY = new Set(["ksh", "kshs", "kes", "sh", "shs"]);
 const CODE = /^(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{10}$/;
 
 const SWAHILI_NUMBERS: Array<[RegExp, string]> = [
@@ -75,8 +78,8 @@ export function normalize(text: string): string {
   return out
     .replace(/(\d)\/=/g, "$1 /=")
     .replace(/@\s*/g, " @ ")
-    .replace(/(\d)(kg|kgs|g|pcs|pc|l|ksh|bob)\b/g, "$1 $2")
-    .replace(/\b(ksh|kes|sh)\.?(\d)/g, "$1 $2")
+    .replace(/(\d)(kg|kgs|g|pcs|pc|l|kshs|ksh|bob)\b/g, "$1 $2")
+    .replace(/\b(kshs|ksh|kes|shs|sh)\.?(\d)/g, "$1 $2")
     .replace(/[;|]/g, ",")
     .replace(/\s*,\s*/g, " , ")
     .replace(/[.!?]+$/g, "")
@@ -94,6 +97,11 @@ type Pair = { name: string; number: number; amount: boolean; unit: string | null
 function pairs(text: string): Pair[] | null {
   const tokens = words(text);
   if (tokens.length && isNumber(tokens[0])) return numberFirst(tokens);
+  if (tokens.length > 1 && CURRENCY.has(tokens[0]) && isNumber(tokens[1])) {
+    const found = numberFirst(tokens.slice(1));
+    if (found?.length) found[0].amount = true;
+    return found;
+  }
   const found: Pair[] = [];
   let name: string[] = [];
   for (let index = 0; index < tokens.length; index += 1) {
@@ -256,10 +264,10 @@ function readSale(text: string, catalog: Catalog, quick: boolean): Parsed | null
   const tokens = text.split(" ");
   // The payment word, and what follows it: an M-Pesa code, or who owes it.
   const at = tokens.findIndex((word) => payOf(word) !== null);
-  if (at < 0) return null;
-  const payment = payOf(tokens[at])!;
-  const rest = tokens.slice(at + 1).filter((word) => word !== ",");
-  const body = tokens.slice(0, at).join(" ").replace(/\s*,\s*$/, "");
+  // No payment word: still a sale of what's in the book, and how it was paid is asked.
+  const payment = at < 0 ? null : payOf(tokens[at])!;
+  const rest = at < 0 ? [] : tokens.slice(at + 1).filter((word) => word !== ",");
+  const body = (at < 0 ? tokens : tokens.slice(0, at)).join(" ").replace(/\s*,\s*$/, "");
   let mpesaCode: string | null = null;
   let customer: string | null = null;
   if (payment === "mpesa" && rest.length) {
@@ -299,7 +307,7 @@ function readSale(text: string, catalog: Catalog, quick: boolean): Parsed | null
     }
     // Not in the book: a quick sale, only when it's plainly money ("sold 1200 cash", "sold sukuma 60 cash").
     const known = pair.name && (findItem(pair.name, catalog) || catalog.options.some((option) => norm(option.name).includes(norm(pair.name))));
-    if (known || pair.unitPrice !== null) return null;
+    if (known || pair.unitPrice !== null || payment === null) return null;
     if (!quick && !pair.amount) return null;
     lines.push({ name: pair.name ? pair.name.charAt(0).toUpperCase() + pair.name.slice(1) : "Sale", amountMinor: minor(pair.number) });
     sum += minor(pair.number);
@@ -390,4 +398,21 @@ export function readNumber(text: string): number | null {
   const plain = normalize(text).replace(/\b(kg|kgs|kilo|kilos|ksh|kes|sh|bob|shillings|pcs|pieces?|vipande|sahani|plates?|left|only|tu|iko|imebaki|zimebaki)\b|\/=/g, " ").replace(/\s+/g, " ").trim();
   if (NONE.test(plain)) return 0;
   return /^\d+(\.\d+)?$/.test(plain) ? Number(plain) : null;
+}
+
+/** How a sale was paid, as answered: "cash", "M-Pesa", "mpesa SLK4H7XQ2P", "credit Mama Njeri". Null when it isn't one. */
+export function readPayment(raw: string): { payment: Payment; mpesaCode: string | null; customer: string | null } | null {
+  const tokens = normalize(raw).replace(/^(paid|by|in|kwa|na|via)\s+/, "").split(" ").filter((word) => word && word !== ",");
+  const payment = tokens.length ? payOf(tokens[0]) : null;
+  if (!payment) return null;
+  const rest = tokens.slice(1);
+  if (payment === "mpesa") {
+    if (!rest.length) return { payment, mpesaCode: null, customer: null };
+    return rest.length === 1 && CODE.test(rest[0]) ? { payment, mpesaCode: rest[0].toUpperCase(), customer: null } : null;
+  }
+  if (payment === "credit") {
+    const customer = rest.join(" ").replace(/^(to|for|kwa)\s+/, "").trim();
+    return { payment, mpesaCode: null, customer: customer ? customer.replace(/\b\w/g, (letter) => letter.toUpperCase()) : null };
+  }
+  return rest.length ? null : { payment, mpesaCode: null, customer: null };
 }

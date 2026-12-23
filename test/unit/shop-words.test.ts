@@ -57,7 +57,9 @@ test("counts, the close, deliveries, waste and money out", () => {
 });
 
 test("anything unsure goes to Zaina, never a guess", () => {
-  for (const text of ["how much did we sell today?", "beef 2", "pork 2 cash", "beef 2 pesa", "beef 2kg 1400 cash", "chicken 120 cash", "beef cash", "morning beef 42 pork 3", "beef 2 mpesa not-a-code", "cancel last sale", "change beef price to 800", "nimeuza nyama mbili"]) {
+  // "beef 2" alone is a sale whose payment is asked (below); not a guess.
+  assert.equal((read("beef 2") as any)?.payment, null);
+  for (const text of ["how much did we sell today?", "pork 2 cash", "beef 2 pesa", "beef 2kg 1400 cash", "chicken 120 cash", "beef cash", "morning beef 42 pork 3", "beef 2 mpesa not-a-code", "cancel last sale", "change beef price to 800", "nimeuza nyama mbili"]) {
     assert.equal(read(text), null, text);
   }
 });
@@ -115,4 +117,36 @@ test("ways of selling that share a name: told apart by a kind word, retail witho
   // The original catalogue is unchanged: a way named with its kind still matches whole.
   assert.equal((read("beef fry plate 4 cash") as any).lines[0].optionId, "fry");
   assert.equal((read("beef 2 cash") as any).lines[0].optionId, "beef-r");
+});
+
+test("by the money, said any way; without how it was paid, the sale is still read and the payment asked", async () => {
+  const { readPayment } = await import("../../src/shop/words.ts");
+  const pork: Catalog = {
+    items: [item("pork", "Pork", "kg")],
+    options: [option("pork-r", "pork", "Pork", "retail", "kg", 55_000), option("pork-c", "pork", "Pork", "cooked", "kg", 65_000)],
+  };
+  const sale = (text: string) => readShopMessage(text, pork) as any;
+  for (const text of ["100ksh cooked pork cash", "ksh 100 cooked pork cash", "kshs 100 cooked pork cash", "Ksh.100 cooked pork cash", "cooked pork 100 cash", "cooked pork ya 100 cash", "100/= cooked pork cash", "100 bob cooked pork cash"]) {
+    assert.deepEqual(sale(text)?.lines, [{ optionId: "pork-c", amountMinor: 10_000 }], text);
+    assert.equal(sale(text).payment, "cash", text);
+  }
+  for (const text of ["100ksh cooked pork", "ksh 100 cooked pork", "cooked pork 100", "pork choma ya 250"]) {
+    assert.equal(sale(text)?.kind, "sale", text);
+    assert.equal(sale(text).payment, null, text);
+    assert.equal(sale(text).lines[0].amountMinor > 0, true, text);
+  }
+  assert.deepEqual(sale("pork 2").lines, [{ optionId: "pork-r", quantity: 2 }]);
+  // Without a payment word, only what's in the book: never a quick sale, never a guess.
+  assert.equal(readShopMessage("sold 1200", pork), null);
+  assert.equal(readShopMessage("how much pork is left", pork), null);
+  assert.equal(readShopMessage("pork", pork), null);
+  // The answer to "how was it paid?".
+  assert.deepEqual(readPayment("Cash"), { payment: "cash", mpesaCode: null, customer: null });
+  assert.deepEqual(readPayment("Taslimu"), { payment: "cash", mpesaCode: null, customer: null });
+  assert.deepEqual(readPayment("M-Pesa"), { payment: "mpesa", mpesaCode: null, customer: null });
+  assert.deepEqual(readPayment("mpesa SLK4H7XQ2P"), { payment: "mpesa", mpesaCode: "SLK4H7XQ2P", customer: null });
+  assert.deepEqual(readPayment("credit mama njeri"), { payment: "credit", mpesaCode: null, customer: "Mama Njeri" });
+  assert.deepEqual(readPayment("deni"), { payment: "credit", mpesaCode: null, customer: null });
+  assert.equal(readPayment("yes"), null);
+  assert.equal(readPayment("cash 200"), null);
 });

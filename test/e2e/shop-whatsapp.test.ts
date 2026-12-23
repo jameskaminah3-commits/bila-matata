@@ -174,3 +174,28 @@ test("the close, one question at a time; the owner's WhatsApp gets the day's rep
   assert.match(week, /Profit KSh 150/);
   assert.match(week, /To explain: cash short KSh 100/);
 });
+
+test("sold by the money: worked out in kg at the set price, and one tap on how it was paid saves it", async () => {
+  // The day reopened by the owner, for a few more sales.
+  const day = (await shop("", undefined, tokens.owner, "GET")).body.today as string;
+  assert.equal((await shop(`/days/${day}/reopen`)).status, 200);
+  // "ksh 100 beef", no payment word: 100 / 750 = 0.133 kg, and how it was paid is asked with buttons.
+  const asked = await whatsapp(ATTENDANT, "ksh 100 beef");
+  assert.match(asked, /Sale: Beef 0\.133 kg × KSh 750 = KSh 100\.\nTotal KSh 100\.\nHow was it paid\? Tap Cash or M-Pesa to save it/);
+  assert.deepEqual(last(ATTENDANT).buttons, ["Cash", "M-Pesa", "Cancel"]);
+  // The tap is the confirmation: saved, no YES needed.
+  assert.match(await whatsapp(ATTENDANT, "Cash"), /^Saved: KSh 100\./);
+  // With the payment word in it, the usual YES.
+  assert.match(await whatsapp(ATTENDANT, "200 bob goat mpesa"), /Sale: Goat 0\.235 kg × KSh 850 = KSh 200\.\nTotal KSh 200, M-Pesa\./);
+  assert.match(await whatsapp(ATTENDANT, "YES"), /^Saved: KSh 200\./);
+  // Credit needs a name: asked again until it has one.
+  await whatsapp(ATTENDANT, "beef ya 300");
+  assert.match(await whatsapp(ATTENDANT, "credit"), /Who owes it\?/);
+  assert.match(await whatsapp(ATTENDANT, "credit hotel baraka"), /^Saved: KSh 300\./);
+  // Anything else stops the question; Cancel saves nothing.
+  await whatsapp(ATTENDANT, "goat ya 400");
+  assert.match(await whatsapp(ATTENDANT, "blah"), /Cash, M-Pesa, or credit with a name, please\./);
+  assert.match(await whatsapp(ATTENDANT, "Cancel"), /Cancelled: nothing was changed/);
+  const sales = (await shop(`/days/${day}`, undefined, tokens.owner, "GET")).body.sales.filter((sale: any) => !sale.voided && sale.totalMinor <= 30_000 && sale.channel !== "online");
+  assert.deepEqual(sales.map((sale: any) => [sale.totalMinor, sale.payment]).sort(), [[10_000, "cash"], [20_000, "mpesa"], [30_000, "credit"]]);
+});

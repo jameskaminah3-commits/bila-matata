@@ -280,6 +280,17 @@ async function sendShop(ctx: WhatsappContext, business: Business, staff: Staff, 
       if (!answer.prepared.ok) return reply(ctx, business, staff, address, answer.prepared.message);
       await savePending(business.id, staff.userId, answer.prepared);
       return replyConfirm(ctx, business, staff, address, "", answer.prepared.summary);
+    case "apply": {
+      // The tap that answered (Cash, M-Pesa) was the confirmation: saved now, and logged like a YES.
+      if (!answer.prepared.ok) return reply(ctx, business, staff, address, answer.prepared.message);
+      const id = await savePending(business.id, staff.userId, answer.prepared);
+      const result = await applyShopChange(business, answer.prepared.payload, staff, id).catch((error) => {
+        console.error(`[owner] ${business.id}: saving a shop book entry failed:`, error);
+        return { ok: false, message: "Something went wrong, so nothing was saved. Please try again, or use the dashboard." };
+      });
+      await decide(business.id, id, result.ok ? "applied" : "failed", result.message);
+      return reply(ctx, business, staff, address, result.message);
+    }
   }
 }
 
