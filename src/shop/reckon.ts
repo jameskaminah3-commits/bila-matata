@@ -6,7 +6,10 @@
 //   stock that left the shop  = opening + received − waste − own use − closing
 //   unrecorded                = what left − what the recorded sales used
 //   cash expected             = float + cash sales − cash expenses − deliveries paid in cash
-//   M-Pesa expected           = M-Pesa sales
+//   M-Pesa expected           = M-Pesa sales (online orders paid to the shop's own till too)
+//   online orders             = in the sales and the stock like any sale; paid through the
+//                               payment link, in neither the drawer nor the till; paid on
+//                               delivery, "to collect" until marked cash or M-Pesa
 //   profit                    = sales − cost of the stock that left − waste − expenses
 //
 // Money is in minor units (cents) and stays whole; quantities carry three
@@ -16,8 +19,23 @@ export type StockItem = { id: string; name: string; unit: string; costMinor: num
 export type SellOption = { id: string; stockItemId: string | null; name: string; kind: string; unit: string; priceMinor: number; uses: number; active: boolean };
 export type Move = { stockItemId: string; kind: "received" | "waste" | "own_use"; quantity: number; costMinor: number | null; paidFrom: string | null };
 export type SaleLine = { stockItemId: string | null; stockUsed: number; quantity: number; totalMinor: number; unitPriceMinor: number; listPriceMinor: number; kind: string };
-export type Sale = { soldBy: string | null; payment: "cash" | "mpesa" | "credit"; totalMinor: number; voided: boolean; lines: SaleLine[] };
+export type Payment = "cash" | "mpesa" | "credit" | "online" | "on_delivery";
+export type Sale = { soldBy: string | null; payment: Payment; channel?: "counter" | "online"; totalMinor: number; voided: boolean; lines: SaleLine[] };
 export type Expense = { category: string; amountMinor: number; paidFrom: "cash" | "mpesa" | "owner" };
+
+/**
+ * How an online order was paid, as the book counts money (the method that paid
+ * most of it): M-Pesa to the shop's own till is the till's; the payment link's
+ * other ways are in neither the drawer nor the till; nothing paid yet is to be
+ * collected on delivery.
+ */
+export function paymentOf(paid: Array<{ method: string; amount: string | number; code: string | null }>): { payment: Payment; code: string | null } {
+  const best = [...paid].sort((a, b) => Number(b.amount) - Number(a.amount))[0];
+  if (!best || Number(best.amount) <= 0) return { payment: "on_delivery", code: null };
+  if (best.method === "mpesa_code" || best.method === "mpesa_express") return { payment: "mpesa", code: best.code && /^[A-Z0-9]{8,12}$/.test(best.code) ? best.code : null };
+  if (best.method === "cash") return { payment: "cash", code: null };
+  return { payment: "online", code: null };
+}
 
 export type DayInput = {
   items: StockItem[];
@@ -58,7 +76,9 @@ export type DayReckoning = {
   sales: {
     count: number;
     totalMinor: number;
-    byPayment: { cash: number; mpesa: number; credit: number };
+    byPayment: Record<Payment, number>;
+    /** At the counter, and online orders through Zaina. */
+    byChannel: { counter: { count: number; totalMinor: number }; online: { count: number; totalMinor: number } };
     byKind: Record<string, number>;
     byPerson: Record<string, { count: number; totalMinor: number }>;
     voided: { count: number; totalMinor: number };
@@ -107,13 +127,17 @@ export function reckonDay(input: DayInput): DayReckoning {
     };
   });
 
-  const byPayment = { cash: 0, mpesa: 0, credit: 0 };
+  const byPayment: Record<Payment, number> = { cash: 0, mpesa: 0, credit: 0, online: 0, on_delivery: 0 };
+  const byChannel = { counter: { count: 0, totalMinor: 0 }, online: { count: 0, totalMinor: 0 } };
   const byKind: Record<string, number> = {};
   const byPerson: Record<string, { count: number; totalMinor: number }> = {};
   let priceChanged = 0;
   for (const sale of live) {
     byPayment[sale.payment] += sale.totalMinor;
-    const person = sale.soldBy ?? "unknown";
+    const channel = byChannel[sale.channel ?? "counter"];
+    channel.count += 1;
+    channel.totalMinor += sale.totalMinor;
+    const person = sale.channel === "online" ? "online" : sale.soldBy ?? "unknown";
     byPerson[person] ??= { count: 0, totalMinor: 0 };
     byPerson[person].count += 1;
     byPerson[person].totalMinor += sale.totalMinor;
@@ -136,7 +160,7 @@ export function reckonDay(input: DayInput): DayReckoning {
     sales: {
       count: live.length,
       totalMinor: live.reduce((total, sale) => total + sale.totalMinor, 0),
-      byPayment, byKind, byPerson,
+      byPayment, byChannel, byKind, byPerson,
       voided: { count: voided.length, totalMinor: voided.reduce((total, sale) => total + sale.totalMinor, 0) },
       priceChanged,
     },

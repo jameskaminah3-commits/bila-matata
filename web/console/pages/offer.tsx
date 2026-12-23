@@ -122,7 +122,7 @@ function RunTheBusiness(props: { businessId: string; manager: boolean; onChanged
           <strong>Shop book</strong>
           {status.data.usual ? <span className="chip">Usual for you</span> : null}
           {on ? <span className="chip">On</span> : null}
-          <span className="small muted block">Stock, sales and cash from the morning count to the close, at the counter or on WhatsApp. Attendants record their own sales; managers see the day, shortages and profit; the owner gets each day's report.</span>
+          <span className="small muted block">Stock, sales and cash from the morning count to the close, at the counter or on WhatsApp; online orders come in by themselves. Attendants record their own sales; managers see the day, shortages and profit; the owner gets each day's report.</span>
         </span>
       </div>
       {props.manager ? (

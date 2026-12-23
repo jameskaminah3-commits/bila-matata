@@ -177,7 +177,7 @@ export async function clientFacts(client: Business, userId: string, person: Pers
     !counts.shop_book
       ? `- Shop book (stock, sales and cash at the counter): off. ${rank(person.role) >= ROLE_RANK.manager ? "They can switch it on in Settings → What you offer → Run the business, if they keep stock and cash at a counter." : "A manager or the owner can switch it on."}`
       : rank(person.role) >= ROLE_RANK.manager
-        ? `- Shop book: on. Sell, Today, Report and Set up are under Shop book; on WhatsApp the team sends MENU to the business's number.${counts.shop_open_days ? ` ${counts.shop_open_days} earlier day${counts.shop_open_days === 1 ? " has" : "s have"} sales but wasn't closed.` : ""}`
+        ? `- Shop book: on. Sell, Today, Report and Set up are under Shop book; on WhatsApp the team sends MENU to the business's number. Online orders come into it by themselves once confirmed; "Sold online as" in Set up makes them take their stock.${counts.shop_open_days ? ` ${counts.shop_open_days} earlier day${counts.shop_open_days === 1 ? " has" : "s have"} sales but wasn't closed.` : ""}`
         : rank(person.role) >= ROLE_RANK.agent
           ? "- Shop book: on. They record their own sales under Shop book → Sell, or on WhatsApp (MENU, then sales like \"beef 2 cash\"); the morning count and the close ask one question at a time. They don't see the cash or stock the book expects."
           : "- Shop book: on, for attendants and managers.",

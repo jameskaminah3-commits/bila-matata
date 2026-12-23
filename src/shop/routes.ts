@@ -1,7 +1,7 @@
 // src/shop/routes.ts
 //
 // The shop book's API, for the dashboard's Shop book page (web/console/pages/shop.tsx).
-// Off for a business until a Bila Matata admin turns it on; then:
+// Off for a business until its manager or owner (or a Bila Matata admin) turns it on; then:
 //
 //   GET    …/shop                          agent    the book, what it sells, and today
 //   PATCH  …/shop                          manager  the cash float left each morning
@@ -11,6 +11,7 @@
 //   PUT    …/shop/days/:day/counts         agent    the morning (or evening) count
 //   POST   …/shop/days/:day/sales          agent    a sale
 //   POST   …/shop/sales/:id/void           agent    cancel a sale, with a reason (their own; a manager any)
+//   POST   …/shop/sales/:id/settle         agent    an online order paid on delivery: in as cash or M-Pesa
 //   POST   …/shop/days/:day/moves          agent    stock in (a delivery), waste, own use
 //   POST   …/shop/days/:day/expenses       agent    money paid out
 //   DELETE …/shop/moves/:id, …/expenses/:id agent   remove an entry (their own; a manager any)
@@ -21,6 +22,7 @@
 //
 // Attendants count blind: they never see the cash or stock the book expects,
 // so what they count is what's there. Managers and owners see the reckoning.
+// Online orders come in by themselves (online.ts), fetched before each read.
 
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import { requireBusinessRole, requirePlatformAdmin, requireStaff, ROLE_RANK, staffOf } from "../staff/auth.ts";
@@ -29,8 +31,9 @@ import { closingSummary, ksh, tell } from "./notify.ts";
 import type { Business } from "../db/schema.ts";
 import { getBusinessSettings } from "../businesses/settings.ts";
 import { defaultIndustry, type Industry } from "../engine/playbooks.ts";
+import { freshen } from "./online.ts";
 import {
-  addDays, addExpense, dayRefusal, MAX_DAYS_BACK, addMove, closeDay, getBook, getCatalog, getDay, getPeriod, isDay, isId, localDay, recordSale, removeEntry, reopenDay, saveCounts, saveItem, saveOption, setBook, voidSale,
+  addDays, addExpense, dayRefusal, MAX_DAYS_BACK, addMove, closeDay, getBook, getCatalog, getDay, getPeriod, isDay, isId, localDay, recordSale, removeEntry, reopenDay, saveCounts, saveItem, saveOption, setBook, settleOnline, voidSale,
   type DayView, type ItemInput, type OptionInput, type Problem,
 } from "./store.ts";
 
@@ -80,9 +83,12 @@ function readOption(body: any, current?: OptionInput): OptionInput | string {
   if (price === null || Number.isNaN(price)) return "price is in shillings, per unit sold.";
   const stockItemId = body.stock_item_id === undefined ? current?.stockItemId ?? null : body.stock_item_id === null ? null : isId(body.stock_item_id) ? body.stock_item_id : undefined;
   if (stockItemId === undefined) return "stock_item_id is the item it draws from, or null for a service.";
+  // The online menu item it is (an order of it comes into the book as this); left out, unchanged.
+  const priceItemId = body.price_item_id === undefined ? undefined : body.price_item_id === null || body.price_item_id === "" ? null : isId(body.price_item_id) ? body.price_item_id : false;
+  if (priceItemId === false) return "price_item_id is the online menu item it is, or null.";
   const uses = body.uses === undefined ? current?.uses ?? 1 : quantity(body.uses);
   if (Number.isNaN(uses) || uses > 10_000) return "uses is how much stock one unit sold takes (1 for a kilo sold by the kilo, 0.25 for a quarter-kilo plate).";
-  return { stockItemId, name, kind, unit, priceMinor: price, uses: stockItemId ? uses : 0, priceOpen: typeof body.price_open === "boolean" ? body.price_open : current?.priceOpen ?? false, active: typeof body.active === "boolean" ? body.active : current?.active ?? true, position: Number.isInteger(body.position) ? body.position : current?.position ?? 0 };
+  return { stockItemId, name, kind, unit, priceMinor: price, uses: stockItemId ? uses : 0, priceItemId, priceOpen: typeof body.price_open === "boolean" ? body.price_open : current?.priceOpen ?? false, active: typeof body.active === "boolean" ? body.active : current?.active ?? true, position: Number.isInteger(body.position) ? body.position : current?.position ?? 0 };
 }
 
 function readCounts(value: unknown): Array<{ itemId: string; quantity: number }> | string {
@@ -114,6 +120,9 @@ function forAttendant(view: DayView, userId: string) {
     day: view.day, closed: view.closed, closedAt: view.closedAt, closedByName: view.closedByName,
     counts: view.counts,
     sales: mine,
+    // Online orders paid on delivery: whoever takes the money marks it in.
+    toCollect: view.sales.filter((sale) => sale.channel === "online" && sale.payment === "on_delivery" && !sale.voided)
+      .map((sale) => ({ id: sale.id, orderReference: sale.orderReference, totalMinor: sale.totalMinor, lines: sale.lines.map((line) => ({ name: line.name, quantity: line.quantity, unit: line.unit })) })),
     mine: { count: live.length, totalMinor: live.reduce((total, sale) => total + sale.totalMinor, 0), cashMinor: live.filter((sale) => sale.payment === "cash").reduce((total, sale) => total + sale.totalMinor, 0), mpesaMinor: live.filter((sale) => sale.payment === "mpesa").reduce((total, sale) => total + sale.totalMinor, 0), creditMinor: live.filter((sale) => sale.payment === "credit").reduce((total, sale) => total + sale.totalMinor, 0) },
     moves: view.moves,
     expenses: view.expenses,
@@ -152,6 +161,7 @@ export function registerShopRoutes(app: Express, secret: string): void {
       await fn(req, res, who, day);
     });
   const dayFor = async (who: Access, day: string) => {
+    await freshen(who.business);
     const view = await getDay(who.business.id, day);
     return who.manager ? forManager(view) : forAttendant(view, who.userId);
   };
@@ -314,6 +324,17 @@ export function registerShopRoutes(app: Express, secret: string): void {
     res.json({ ok: true });
   }));
 
+  app.post(`${base}/sales/:id/settle`, staff, requireBusinessRole("agent"), json, handle(async (req, res, who) => {
+    const payment = req.body?.payment;
+    if (payment !== "cash" && payment !== "mpesa") return res.status(400).json({ error: "invalid_payment", message: "payment is cash or mpesa." });
+    const id = String(req.params.id);
+    if (!isId(id)) return res.status(404).json({ error: "not_found" });
+    const settled = await settleOnline(who.business.id, id, payment);
+    if (!settled.ok) return send(res, settled);
+    console.log(`[shop] ${who.business.id}: ${settled.reference ?? "an online order"} marked paid in ${payment} by ${who.userId}`);
+    res.json({ ok: true });
+  }));
+
   app.post(`${base}/days/:day/moves`, staff, requireBusinessRole("agent"), json, onDay(async (req, res, who, day) => {
     const body = req.body ?? {};
     if (!["received", "waste", "own_use"].includes(body.kind)) return res.status(400).json({ error: "invalid_kind", message: "kind is received, waste or own_use." });
@@ -358,6 +379,7 @@ export function registerShopRoutes(app: Express, secret: string): void {
 
   app.post(`${base}/days/:day/close`, staff, requireBusinessRole("agent"), json, onDay(async (req, res, who, day) => {
     const body = req.body ?? {};
+    await freshen(who.business);
     const counts = readCounts(body.counts ?? []);
     if (typeof counts === "string") return res.status(400).json({ error: "invalid_counts", message: counts });
     const cash = shillings(body.cash_counted);

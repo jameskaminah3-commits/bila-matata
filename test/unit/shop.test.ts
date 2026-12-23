@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { priceLine, profitOf, qty, reckonDay, sellingPriceOf, type DayInput, type SellOption } from "../../src/shop/reckon.ts";
+import { paymentOf, priceLine, profitOf, qty, reckonDay, sellingPriceOf, type DayInput, type SellOption } from "../../src/shop/reckon.ts";
 
 const beef = { id: "beef", name: "Beef", unit: "kg", costMinor: 55_000, lowLevel: 5 };
 const goat = { id: "goat", name: "Goat", unit: "kg", costMinor: null, lowLevel: null };
@@ -74,7 +74,7 @@ test("cash expected is the float and cash sales, less what was paid out of the d
 
 test("sales by payment, by kind and by person; cancelled sales and agreed prices shown apart", () => {
   const day = reckonDay(butchersDay());
-  assert.deepEqual(day.sales.byPayment, { cash: 1_500_000, mpesa: 1_980_000 + 285_000, credit: 1_020_000 });
+  assert.deepEqual(day.sales.byPayment, { cash: 1_500_000, mpesa: 1_980_000 + 285_000, credit: 1_020_000, online: 0, on_delivery: 0 });
   assert.equal(day.sales.totalMinor, 1_500_000 + 1_980_000 + 285_000 + 1_020_000);
   assert.deepEqual(day.sales.byKind, { retail: 1_500_000 + 1_020_000, wholesale: 1_980_000, cooked: 280_000, service: 5_000 });
   assert.deepEqual(day.sales.byPerson.wanjiku, { count: 2, totalMinor: 1_785_000 });
@@ -128,4 +128,34 @@ test("quantities keep three decimals; the selling price per stock unit prefers r
   assert.equal(sellingPriceOf("beef", options), 75_000);
   assert.equal(sellingPriceOf("goat", options), 85_000);
   assert.equal(sellingPriceOf("nothing", options), null);
+});
+
+test("online orders: in the sales and the stock; the till counts what was paid to it, the drawer only what's handed in", () => {
+  const input = butchersDay();
+  input.sales.push(
+    // Paid to the shop's own till through its order link.
+    { soldBy: null, channel: "online", payment: "mpesa", totalMinor: 2 * 75_000, voided: false, lines: [line(retail, 2)] },
+    // Paid through the link another way: in neither the drawer nor the till.
+    { soldBy: null, channel: "online", payment: "online", totalMinor: 75_000, voided: false, lines: [line(retail, 1)] },
+    // To be paid on delivery, not yet handed in.
+    { soldBy: null, channel: "online", payment: "on_delivery", totalMinor: 4 * 35_000, voided: false, lines: [line(fry, 4)] },
+  );
+  const plain = reckonDay(butchersDay());
+  const day = reckonDay(input);
+  assert.deepEqual(day.sales.byChannel.online, { count: 3, totalMinor: 150_000 + 75_000 + 140_000 });
+  assert.equal(day.sales.byChannel.counter.count, 4);
+  assert.deepEqual([day.sales.byPayment.online, day.sales.byPayment.on_delivery], [75_000, 140_000]);
+  assert.equal(day.mpesa.expectedMinor, plain.mpesa.expectedMinor + 150_000, "the till's M-Pesa includes the orders paid to it");
+  assert.equal(day.cash.expectedMinor, plain.cash.expectedMinor, "nothing in the drawer until it's handed in");
+  assert.deepEqual(day.sales.byPerson.online, { count: 3, totalMinor: 365_000 });
+  const beefOut = day.items.find((item) => item.id === "beef")!;
+  assert.equal(beefOut.sold, plain.items.find((item) => item.id === "beef")!.sold + 3 + 1, "the online beef left the shelf");
+});
+
+test("an online order's payment, as the book counts it", () => {
+  assert.deepEqual(paymentOf([]), { payment: "on_delivery", code: null });
+  assert.deepEqual(paymentOf([{ method: "mpesa_code", amount: "175000", code: "QK12ABC34D" }]), { payment: "mpesa", code: "QK12ABC34D" });
+  assert.deepEqual(paymentOf([{ method: "mpesa_express", amount: 50_000, code: null }]), { payment: "mpesa", code: null });
+  assert.deepEqual(paymentOf([{ method: "paystack", amount: 90_000, code: null }, { method: "mpesa_code", amount: 10_000, code: "QK12ABC34D" }]), { payment: "online", code: null });
+  assert.deepEqual(paymentOf([{ method: "cash", amount: 1_000, code: null }]), { payment: "cash", code: null });
 });

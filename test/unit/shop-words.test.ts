@@ -6,7 +6,7 @@ import { readNumber, readShopMessage } from "../../src/shop/words.ts";
 import type { Catalog } from "../../src/shop/store.ts";
 
 const item = (id: string, name: string, unit: string) => ({ id, name, unit, costMinor: null, lowLevel: null, active: true, position: 0 });
-const option = (id: string, stockItemId: string | null, name: string, kind: string, unit: string, priceMinor: number, priceOpen = false) => ({ id, stockItemId, name, kind, unit, priceMinor, uses: 1, priceOpen, active: true, position: 0 });
+const option = (id: string, stockItemId: string | null, name: string, kind: string, unit: string, priceMinor: number, priceOpen = false) => ({ id, stockItemId, name, kind, unit, priceMinor, uses: 1, priceOpen, active: true, position: 0, priceItemId: null });
 const catalog: Catalog = {
   items: [item("beef", "Beef", "kg"), item("goat", "Goat", "kg"), item("chicken", "Chicken", "piece")],
   options: [

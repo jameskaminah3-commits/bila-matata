@@ -13,9 +13,24 @@ import type { DayView } from "./store.ts";
 export const ksh = (minor: number) => `KSh ${Math.round(minor / 100).toLocaleString("en-US")}`;
 export const amount = (value: number) => value.toLocaleString("en-US", { maximumFractionDigits: 3 });
 
+/** The day's online orders, in a line: how many, and the money that's in neither the drawer nor the till. */
+export function onlineLine(r: DayView["reckoning"], lang: "en" | "sw" = "en"): string {
+  const online = r.sales.byChannel.online;
+  if (!online.count) return "";
+  const parts = [
+    r.sales.byPayment.online ? (lang === "sw" ? `${ksh(r.sales.byPayment.online)} zimelipwa mtandaoni` : `${ksh(r.sales.byPayment.online)} paid online`) : "",
+    r.sales.byPayment.on_delivery ? (lang === "sw" ? `${ksh(r.sales.byPayment.on_delivery)} za kukusanya wakati wa kupeleka` : `${ksh(r.sales.byPayment.on_delivery)} to collect on delivery`) : "",
+  ].filter(Boolean);
+  return lang === "sw"
+    ? `Oda za mtandaoni: ${online.count}, ${ksh(online.totalMinor)}${parts.length ? ` (${parts.join(", ")})` : ""}.`
+    : `Online orders: ${online.count}, ${ksh(online.totalMinor)}${parts.length ? ` (${parts.join(", ")})` : ""}.`;
+}
+
 export function closingSummary(view: DayView): { summary: string; anything: boolean } {
   const r = view.reckoning;
   const parts = [`Sales ${ksh(r.sales.totalMinor)} (cash ${ksh(r.sales.byPayment.cash)}, M-Pesa ${ksh(r.sales.byPayment.mpesa)}${r.sales.byPayment.credit ? `, credit ${ksh(r.sales.byPayment.credit)}` : ""}).`];
+  const online = onlineLine(r);
+  if (online) parts.push(online);
   const cash = r.cash.differenceMinor;
   if (cash !== null) parts.push(cash === 0 ? "Cash matches." : cash < 0 ? `Cash short ${ksh(-cash)}.` : `Cash over ${ksh(cash)}.`);
   const mpesa = r.mpesa.differenceMinor;

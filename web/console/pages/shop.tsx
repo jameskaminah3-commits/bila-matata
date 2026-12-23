@@ -19,16 +19,17 @@ import { Button, Empty, ErrorLine, Field, Message, Tabs, Toggle, useAction, useE
 // ── What the server sends ──
 
 type Item = { id: string; name: string; unit: string; costMinor: number | null; lowLevel: number | null; active: boolean; position: number };
-type Option = { id: string; stockItemId: string | null; name: string; kind: string; unit: string; priceMinor: number; uses: number; priceOpen: boolean; active: boolean; position: number };
-type Payment = "cash" | "mpesa" | "credit";
+type Option = { id: string; stockItemId: string | null; name: string; kind: string; unit: string; priceMinor: number; uses: number; priceOpen: boolean; active: boolean; position: number; priceItemId: string | null };
+type Payment = "cash" | "mpesa" | "credit" | "online" | "on_delivery";
+type OnlineItem = { id: string; name: string; price_display: string; status: "active" | "hidden" };
 type SaleLine = { name: string; kind: string; unit: string; quantity: number; unitPriceMinor: number; listPriceMinor: number; totalMinor: number };
-type SaleRow = { id: string; soldAt: string; soldBy: string | null; soldByName: string | null; payment: Payment; mpesaCode: string | null; customer: string | null; totalMinor: number; voided: boolean; voidReason: string | null; lines: SaleLine[] };
+type SaleRow = { id: string; soldAt: string; soldBy: string | null; soldByName: string | null; payment: Payment; channel: "counter" | "online"; orderReference: string | null; orderCancelled: boolean; mpesaCode: string | null; customer: string | null; totalMinor: number; voided: boolean; voidReason: string | null; lines: SaleLine[] };
 type MoveRow = { id: string; stockItemId: string; kind: "received" | "waste" | "own_use"; quantity: number; costMinor: number | null; paidFrom: string | null; supplier: string | null; note: string | null; recordedAt: string; recordedByName: string | null };
 type ExpenseRow = { id: string; category: string; amountMinor: number; paidFrom: string; note: string | null; recordedAt: string; recordedByName: string | null };
 type ItemReckoning = { id: string; name: string; unit: string; opening: number | null; received: number; waste: number; ownUse: number; closing: number | null; sold: number; expected: number | null; unrecorded: number | null; unrecordedMinor: number | null; low: boolean };
 type Reckoning = {
   items: ItemReckoning[];
-  sales: { count: number; totalMinor: number; byPayment: Record<Payment, number>; byKind: Record<string, number>; byPerson: Record<string, { count: number; totalMinor: number }>; voided: { count: number; totalMinor: number }; priceChanged: number };
+  sales: { count: number; totalMinor: number; byPayment: Record<Payment, number>; byChannel: { counter: { count: number; totalMinor: number }; online: { count: number; totalMinor: number } }; byKind: Record<string, number>; byPerson: Record<string, { count: number; totalMinor: number }>; voided: { count: number; totalMinor: number }; priceChanged: number };
   cash: { floatMinor: number; salesMinor: number; expensesMinor: number; deliveriesMinor: number; expectedMinor: number; countedMinor: number | null; differenceMinor: number | null };
   mpesa: { expectedMinor: number; reportedMinor: number | null; differenceMinor: number | null };
   unrecordedMinor: number;
@@ -36,14 +37,15 @@ type Reckoning = {
 };
 type DayBase = { day: string; closed: boolean; closedAt: string | null; closedByName: string | null; counts: { opening: Record<string, number>; closing: Record<string, number> }; sales: SaleRow[]; moves: MoveRow[]; expenses: ExpenseRow[] };
 type FullDay = DayBase & { full: true; reckoning: Reckoning; people: Record<string, string>; note: string | null };
-type AttendantDay = DayBase & { full: false; mine: { count: number; totalMinor: number; cashMinor: number; mpesaMinor: number; creditMinor: number } };
+type ToCollect = { id: string; orderReference: string | null; totalMinor: number; lines: Array<{ name: string; quantity: number; unit: string }> };
+type AttendantDay = DayBase & { full: false; toCollect: ToCollect[]; mine: { count: number; totalMinor: number; cashMinor: number; mpesaMinor: number; creditMinor: number } };
 type Day = FullDay | AttendantDay;
 type Shop = { enabled: false } | { enabled: true; manager: boolean; today: string; time_zone: string; opening_float_minor: number; remind_at?: string; items: Item[]; options: Option[]; day: Day; yesterday_open: string | null };
 type Period = {
   from: string; to: string; days: number; closedDays: number;
   items: Array<{ id: string; name: string; unit: string; bought: number; boughtMinor: number; unitCostMinor: number | null; out: number; salesMinor: number; costMinor: number | null; wasteMinor: number | null; grossMinor: number | null; perUnitMinor: number | null }>;
   salesMinor: number; serviceSalesMinor: number; costMinor: number; wasteMinor: number; expensesMinor: number; expensesByCategory: Record<string, number>; boughtMinor: number; grossMinor: number; netMinor: number; missingCost: string[]; unrecordedMinor: number; cashShortMinor: number;
-  daily: Array<{ day: string; closed: boolean; salesMinor: number; cashMinor: number; mpesaMinor: number; creditMinor: number; expensesMinor: number; unrecordedMinor: number; cashDifferenceMinor: number | null; mpesaDifferenceMinor: number | null; closedByName: string | null }>;
+  daily: Array<{ day: string; closed: boolean; salesMinor: number; onlineMinor: number; cashMinor: number; mpesaMinor: number; creditMinor: number; expensesMinor: number; unrecordedMinor: number; cashDifferenceMinor: number | null; mpesaDifferenceMinor: number | null; closedByName: string | null }>;
   byPerson: Record<string, { name: string; count: number; totalMinor: number; shortMinor: number }>;
 };
 
@@ -55,7 +57,11 @@ const amount = (value: number | null | undefined) => (value === null || value ==
 const time = (at: string) => new Date(at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 const dayLabel = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 const plusDays = (day: string, days: number) => new Date(Date.parse(`${day}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
-const PAYMENTS: Array<{ id: Payment; label: string }> = [{ id: "cash", label: "Cash" }, { id: "mpesa", label: "M-Pesa" }, { id: "credit", label: "Credit" }];
+const PAYMENTS: Array<{ id: "cash" | "mpesa" | "credit"; label: string }> = [{ id: "cash", label: "Cash" }, { id: "mpesa", label: "M-Pesa" }, { id: "credit", label: "Credit" }];
+/** A sale's lines: the counter's way ("Beef 2 kg"), or an online order's, as the customer ordered ("2 × Beef 1 kg, Delivery"). */
+const linesText = (lines: Array<{ name: string; quantity: number; unit: string }>, online: boolean) =>
+  lines.map((line) => (!online ? `${line.name} ${amount(line.quantity)} ${line.unit}` : line.unit === "trip" || line.unit === "order" ? line.name : `${amount(line.quantity)} × ${line.name}`)).join(", ");
+const paidChip = (sale: SaleRow) => (sale.payment === "mpesa" ? "M-Pesa" : sale.payment === "credit" ? `Credit: ${sale.customer}` : sale.payment === "online" ? "Paid online" : sale.payment === "on_delivery" ? "To collect" : "Cash");
 const KIND_LABEL: Record<string, string> = { retail: "Retail", wholesale: "Wholesale", cooked: "Cooked", service: "Services" };
 const kindLabel = (kind: string) => KIND_LABEL[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
 const ref = () => `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
@@ -99,7 +105,7 @@ export function ShopPage(props: { businessId: string; role: Role; tab: string | 
 
 type CartLine = { key: string; option: Option; mode: "quantity" | "amount"; value: string; price: string; label?: string };
 /** A sale by its money alone, for what isn't in the book: the smallest shop's whole counter. */
-const QUICK: Option = { id: "", stockItemId: null, name: "Quick sale", kind: "other", unit: "sale", priceMinor: 0, uses: 1, priceOpen: false, active: true, position: 0 };
+const QUICK: Option = { id: "", stockItemId: null, name: "Quick sale", kind: "other", unit: "sale", priceMinor: 0, uses: 1, priceOpen: false, active: true, position: 0, priceItemId: null };
 const isQuick = (option: Option) => option.id === "";
 type Queued = { day: string; body: Record<string, unknown>; label: string; problem?: string };
 
@@ -190,6 +196,7 @@ function SellTab(props: { businessId: string; shop: Extract<Shop, { enabled: tru
         <>
           {items.length ? <CountCard key={`${day}-opening`} businessId={props.businessId} day={day} kind="opening" items={items} counts={view.counts.opening} done={openingDone} onSaved={refresh} /> : null}
           <Counter businessId={props.businessId} day={day} options={options} items={shop.items} onSold={refresh} onQueued={queue.add} />
+          <ToCollectCard businessId={props.businessId} view={view} onChanged={refresh} />
           <TheirSales businessId={props.businessId} view={view} onChanged={refresh} />
           <StockAndMoney businessId={props.businessId} day={day} items={items} view={view} onSaved={refresh} />
           <CloseCard businessId={props.businessId} day={day} items={items} view={view} onClosed={async () => { setDayChoice(null); await refresh(); }} />
@@ -385,6 +392,36 @@ function Counter(props: { businessId: string; day: string; options: Option[]; it
   );
 }
 
+/** Online orders paid on delivery: when the money comes in, one tap puts it in the drawer or the till. */
+function ToCollectCard(props: { businessId: string; view: Day; onChanged: () => Promise<void> }) {
+  const action = useAction();
+  const list: ToCollect[] = props.view.full
+    ? props.view.sales.filter((sale) => sale.channel === "online" && sale.payment === "on_delivery" && !sale.voided).map((sale) => ({ id: sale.id, orderReference: sale.orderReference, totalMinor: sale.totalMinor, lines: sale.lines }))
+    : props.view.toCollect;
+  if (!list.length || props.view.closed) return null;
+  const settle = (id: string, payment: "cash" | "mpesa") => void action.run(async () => {
+    await api("POST", businessPath(props.businessId, `/shop/sales/${id}/settle`), { payment });
+    await props.onChanged();
+  }, payment === "cash" ? "In the drawer's cash." : "In the till's M-Pesa.");
+  return (
+    <section className="card stack-tight" data-testid="shop-to-collect">
+      <h2>Online orders to be paid on delivery</h2>
+      <p className="muted small">When the money comes in, mark how it was paid, so the drawer and the till add up.</p>
+      <ul className="shop-collect">
+        {list.map((order) => (
+          <li key={order.id}>
+            <span className="chip">{order.orderReference ?? "Online"}</span>
+            <span>{linesText(order.lines, true)}</span>
+            <span className="number">{ksh(order.totalMinor)}</span>
+            <span className="actions start"><Button small busy={action.busy} onClick={() => settle(order.id, "cash")}>Paid cash</Button><Button small busy={action.busy} onClick={() => settle(order.id, "mpesa")}>Paid M-Pesa</Button></span>
+          </li>
+        ))}
+      </ul>
+      <Message message={action.message} />
+    </section>
+  );
+}
+
 function TheirSales(props: { businessId: string; view: Day; onChanged: () => Promise<void> }) {
   const [cancelling, setCancelling] = useState<string | null>(null);
   const [reason, setReason] = useState("");
@@ -400,9 +437,9 @@ function TheirSales(props: { businessId: string; view: Day; onChanged: () => Pro
         {sales.slice(0, 50).map((sale) => (
           <li key={sale.id} className={sale.voided ? "voided" : ""}>
             <span className="muted small">{time(sale.soldAt)}</span>
-            <span>{sale.lines.map((line) => `${line.name} ${amount(line.quantity)} ${line.unit}`).join(", ")}{props.view.full && sale.soldByName ? <span className="muted small"> · {sale.soldByName}</span> : null}{sale.voided ? <span className="muted small"> · cancelled: {sale.voidReason}</span> : null}</span>
-            <span className="number">{ksh(sale.totalMinor)} <span className="chip">{sale.payment === "mpesa" ? "M-Pesa" : sale.payment === "credit" ? `Credit: ${sale.customer}` : "Cash"}</span></span>
-            {!sale.voided && !props.view.closed ? (
+            <span>{sale.channel === "online" ? <span className="chip shop-online">Online · {sale.orderReference}</span> : null}{linesText(sale.lines, sale.channel === "online" && !sale.soldBy)}{props.view.full && sale.soldByName ? <span className="muted small"> · {sale.soldByName}</span> : null}{sale.voided ? <span className="muted small"> · cancelled: {sale.voidReason}</span> : null}{sale.orderCancelled && !sale.voided ? <span className="shop-bad small"> · order cancelled after the close: reopen the day to take it out</span> : null}</span>
+            <span className="number">{ksh(sale.totalMinor)} <span className="chip">{paidChip(sale)}</span></span>
+            {sale.channel === "online" && !sale.voided ? <span className="muted small">Cancel it under Orders</span> : !sale.voided && !props.view.closed ? (
               cancelling === sale.id ? (
                 <form className="shop-cancel" onSubmit={(event) => {
                   event.preventDefault();
@@ -596,8 +633,9 @@ function DayFigures(props: { view: FullDay }) {
     <div className="shop-figures">
       <div className="shop-figure"><span>Sales</span><strong>{ksh(r.sales.totalMinor)}</strong><em>{r.sales.count} sale{r.sales.count === 1 ? "" : "s"}{r.sales.voided.count ? ` · ${r.sales.voided.count} cancelled` : ""}</em></div>
       <div className={`shop-figure${tone(r.cash.differenceMinor)}`}><span>Cash</span><strong>{ksh(r.cash.expectedMinor)}</strong><em>{r.cash.countedMinor === null ? `expected now (float ${ksh(r.cash.floatMinor)})` : `counted ${ksh(r.cash.countedMinor)}: ${signed(r.cash.differenceMinor)}`}</em></div>
-      <div className={`shop-figure${tone(r.mpesa.differenceMinor)}`}><span>M-Pesa</span><strong>{ksh(r.mpesa.expectedMinor)}</strong><em>{r.mpesa.reportedMinor === null ? "recorded at the counter" : `statement ${ksh(r.mpesa.reportedMinor)}: ${signed(r.mpesa.differenceMinor)}`}</em></div>
+      <div className={`shop-figure${tone(r.mpesa.differenceMinor)}`}><span>M-Pesa</span><strong>{ksh(r.mpesa.expectedMinor)}</strong><em>{r.mpesa.reportedMinor === null ? "recorded sales" : `statement ${ksh(r.mpesa.reportedMinor)}: ${signed(r.mpesa.differenceMinor)}`}</em></div>
       <div className="shop-figure"><span>Credit</span><strong>{ksh(r.sales.byPayment.credit)}</strong><em>to collect</em></div>
+      {r.sales.byChannel.online.count ? <div className="shop-figure" data-testid="shop-online-figure"><span>Online orders</span><strong>{ksh(r.sales.byChannel.online.totalMinor)}</strong><em>{[`${r.sales.byChannel.online.count} order${r.sales.byChannel.online.count === 1 ? "" : "s"}`, r.sales.byPayment.online ? `${ksh(r.sales.byPayment.online)} paid online` : "", r.sales.byPayment.on_delivery ? `${ksh(r.sales.byPayment.on_delivery)} to collect` : ""].filter(Boolean).join(" · ")}</em></div> : null}
       <div className={`shop-figure${r.unrecordedMinor > 0 ? " bad" : props.view.closed ? " good" : ""}`}><span>Stock without a sale</span><strong>{props.view.closed ? ksh(r.unrecordedMinor) : "—"}</strong><em>{props.view.closed ? "at selling price" : "known at the evening count"}</em></div>
     </div>
   );
@@ -641,7 +679,7 @@ function PeopleAndKinds(props: { view: FullDay }) {
     <div className="shop-pair">
       <section className="card stack-tight">
         <h2>By attendant</h2>
-        <ul className="shop-list">{people.map(([id, sold]) => <li key={id}><span>{props.view.people[id] ?? "Someone who left"}</span><span className="number">{sold.count} · {ksh(sold.totalMinor)}</span></li>)}</ul>
+        <ul className="shop-list">{people.map(([id, sold]) => <li key={id}><span>{id === "online" ? "Online orders" : props.view.people[id] ?? "Someone who left"}</span><span className="number">{sold.count} · {ksh(sold.totalMinor)}</span></li>)}</ul>
       </section>
       <section className="card stack-tight">
         <h2>By way of selling</h2>
@@ -705,9 +743,9 @@ function ReportTab(props: { businessId: string; today: string }) {
               <h2>Day by day</h2>
               <div className="table-scroll">
                 <table className="table">
-                  <thead><tr><th>Day</th><th className="number">Sales</th><th className="number">Cash</th><th className="number">M-Pesa</th><th className="number">Credit</th><th className="number">Paid out</th><th className="number">Cash check</th><th className="number">Stock without a sale</th></tr></thead>
+                  <thead><tr><th>Day</th><th className="number">Sales</th><th className="number">Online</th><th className="number">Cash</th><th className="number">M-Pesa</th><th className="number">Credit</th><th className="number">Paid out</th><th className="number">Cash check</th><th className="number">Stock without a sale</th></tr></thead>
                   <tbody>{data.daily.slice().reverse().map((row) => (
-                    <tr key={row.day}><td>{dayLabel(row.day)}{row.closed ? "" : <span className="chip warn">Open</span>}{row.closedByName ? <span className="muted small"> · {row.closedByName}</span> : null}</td><td className="number">{ksh(row.salesMinor)}</td><td className="number">{ksh(row.cashMinor)}</td><td className="number">{ksh(row.mpesaMinor)}</td><td className="number">{ksh(row.creditMinor)}</td><td className="number">{ksh(row.expensesMinor)}</td><td className={`number${(row.cashDifferenceMinor ?? 0) < 0 ? " shop-bad" : ""}`}>{signed(row.cashDifferenceMinor)}</td><td className={`number${row.unrecordedMinor > 0 ? " shop-bad" : ""}`}>{row.closed ? ksh(row.unrecordedMinor) : "—"}</td></tr>
+                    <tr key={row.day}><td>{dayLabel(row.day)}{row.closed ? "" : <span className="chip warn">Open</span>}{row.closedByName ? <span className="muted small"> · {row.closedByName}</span> : null}</td><td className="number">{ksh(row.salesMinor)}</td><td className="number">{row.onlineMinor ? ksh(row.onlineMinor) : "—"}</td><td className="number">{ksh(row.cashMinor)}</td><td className="number">{ksh(row.mpesaMinor)}</td><td className="number">{ksh(row.creditMinor)}</td><td className="number">{ksh(row.expensesMinor)}</td><td className={`number${(row.cashDifferenceMinor ?? 0) < 0 ? " shop-bad" : ""}`}>{signed(row.cashDifferenceMinor)}</td><td className={`number${row.unrecordedMinor > 0 ? " shop-bad" : ""}`}>{row.closed ? ksh(row.unrecordedMinor) : "—"}</td></tr>
                   ))}</tbody>
                 </table>
               </div>
@@ -721,7 +759,7 @@ function ReportTab(props: { businessId: string; today: string }) {
 
 // ── Set up: what the shop holds and sells ──
 
-type Draft = { key: string; id?: string; stockItemId: string | null; itemKey?: string; name: string; kind: string; unit: string; price: string; uses: string; priceOpen: boolean; active: boolean };
+type Draft = { key: string; id?: string; stockItemId: string | null; itemKey?: string; name: string; kind: string; unit: string; price: string; uses: string; priceOpen: boolean; active: boolean; priceItemId?: string | null };
 const STARTERS: Record<string, { label: string; items: Array<{ name: string; unit: string }>; options: Array<{ item: string | null; name: string; kind: string; unit: string; uses?: number; priceOpen?: boolean }> }> = {
   butchery: {
     label: "A butchery",
@@ -852,8 +890,8 @@ function OptionsEditor(props: { businessId: string; item: Item | null; options: 
         </ul>
       ) : null}
       {adding ? (
-        <OptionForm draft={adding} item={props.item} onCancel={() => setAdding(null)} onSave={(draft) => props.save(async () => {
-          await api("POST", businessPath(props.businessId, "/shop/options"), { stock_item_id: draft.stockItemId, name: draft.name, kind: draft.kind, unit: draft.unit, price: Number(draft.price || 0), uses: Number(draft.uses || 1), price_open: draft.priceOpen, active: draft.active });
+        <OptionForm businessId={props.businessId} draft={adding} item={props.item} onCancel={() => setAdding(null)} onSave={(draft) => props.save(async () => {
+          await api("POST", businessPath(props.businessId, "/shop/options"), { stock_item_id: draft.stockItemId, name: draft.name, kind: draft.kind, unit: draft.unit, price: Number(draft.price || 0), uses: Number(draft.uses || 1), price_open: draft.priceOpen, active: draft.active, price_item_id: draft.priceItemId ?? null });
           setAdding(null);
         })} />
       ) : <div><Button small kind="ghost" onClick={() => setAdding(blank())}>+ {props.item ? `A way to sell ${props.item.name}` : "A service"}</Button></div>}
@@ -867,8 +905,8 @@ function OptionRow(props: { businessId: string; item: Item | null; option: Optio
   if (editing) {
     return (
       <li>
-        <OptionForm draft={{ key: option.id, id: option.id, stockItemId: option.stockItemId, name: option.name, kind: option.kind, unit: option.unit, price: String(option.priceMinor / 100), uses: String(option.uses), priceOpen: option.priceOpen, active: option.active }} item={props.item} onCancel={() => setEditing(false)} onSave={(draft) => props.save(async () => {
-          await api("PATCH", businessPath(props.businessId, `/shop/options/${option.id}`), { name: draft.name, kind: draft.kind, unit: draft.unit, price: Number(draft.price || 0), uses: Number(draft.uses || 1), price_open: draft.priceOpen, active: draft.active });
+        <OptionForm businessId={props.businessId} draft={{ key: option.id, id: option.id, stockItemId: option.stockItemId, name: option.name, kind: option.kind, unit: option.unit, price: String(option.priceMinor / 100), uses: String(option.uses), priceOpen: option.priceOpen, active: option.active, priceItemId: option.priceItemId }} item={props.item} onCancel={() => setEditing(false)} onSave={(draft) => props.save(async () => {
+          await api("PATCH", businessPath(props.businessId, `/shop/options/${option.id}`), { name: draft.name, kind: draft.kind, unit: draft.unit, price: Number(draft.price || 0), uses: Number(draft.uses || 1), price_open: draft.priceOpen, active: draft.active, price_item_id: draft.priceItemId ?? null });
           setEditing(false);
         })} />
       </li>
@@ -877,14 +915,16 @@ function OptionRow(props: { businessId: string; item: Item | null; option: Optio
   return (
     <li className={option.active ? "" : "shop-off"}>
       <span><strong>{option.name}</strong> <span className="chip">{kindLabel(option.kind)}</span>{option.active ? null : <span className="chip warn">Off</span>}</span>
-      <span className="muted small">{option.priceOpen ? `Price agreed at the counter${option.priceMinor ? ` (from ${ksh(option.priceMinor)})` : ""}` : `${ksh(option.priceMinor)} per ${option.unit}`}{props.item && option.uses !== 1 ? ` · uses ${amount(option.uses)} ${props.item.unit} each` : ""}</span>
+      <span className="muted small">{option.priceItemId ? <span className="chip shop-online">Sold online</span> : null}{option.priceOpen ? `Price agreed at the counter${option.priceMinor ? ` (from ${ksh(option.priceMinor)})` : ""}` : `${ksh(option.priceMinor)} per ${option.unit}`}{props.item && option.uses !== 1 ? ` · uses ${amount(option.uses)} ${props.item.unit} each` : ""}</span>
       <Button small kind="ghost" onClick={() => setEditing(true)}>Change</Button>
     </li>
   );
 }
 
-function OptionForm(props: { draft: Draft; item: Item | null; onSave: (draft: Draft) => Promise<unknown>; onCancel: () => void }) {
+function OptionForm(props: { businessId: string; draft: Draft; item: Item | null; onSave: (draft: Draft) => Promise<unknown>; onCancel: () => void }) {
   const [draft, setDraft] = useState(props.draft);
+  // The online menu, to link this to what customers order from Zaina.
+  const menu = useLoad(() => api<{ items: OnlineItem[] }>("GET", businessPath(props.businessId, "/price-list")).then((body) => body.items).catch(() => [] as OnlineItem[]), [props.businessId]).data ?? [];
   const sameUnit = props.item && draft.unit.trim().toLowerCase() === props.item.unit.toLowerCase();
   return (
     <form className="shop-option-form stack-tight" onSubmit={(event) => { event.preventDefault(); void props.onSave(draft); }}>
@@ -895,6 +935,14 @@ function OptionForm(props: { draft: Draft; item: Item | null; onSave: (draft: Dr
         <Field label={`Price per ${draft.unit || "unit"} (KSh)`}><input inputMode="decimal" required={!draft.priceOpen} value={draft.price} onChange={(event) => setDraft({ ...draft, price: event.target.value.replace(/[^0-9.]/g, "") })} /></Field>
         {props.item && !sameUnit ? <Field label={`${props.item.unit} used per ${draft.unit || "unit"}`} hint={`A quarter-kilo plate: 0.25.`}><input inputMode="decimal" required value={draft.uses} onChange={(event) => setDraft({ ...draft, uses: event.target.value.replace(/[^0-9.]/g, "") })} /></Field> : null}
       </div>
+      {menu.length ? (
+        <Field label="Sold online as" hint="An online order of it comes into the book as this, and takes its stock.">
+          <select value={draft.priceItemId ?? ""} onChange={(event) => setDraft({ ...draft, priceItemId: event.target.value || null })}>
+            <option value="">Not sold online</option>
+            {menu.map((entry) => <option key={entry.id} value={entry.id}>{entry.name} · {entry.price_display}{entry.status === "hidden" ? " (hidden)" : ""}</option>)}
+          </select>
+        </Field>
+      ) : null}
       <datalist id="shop-kinds">{["retail", "wholesale", "cooked", "service"].map((kind) => <option key={kind} value={kind} />)}</datalist>
       <div className="form-row">
         <Toggle label="Price agreed at the counter (wholesale, contractors)" checked={draft.priceOpen} onChange={(priceOpen) => setDraft({ ...draft, priceOpen })} />

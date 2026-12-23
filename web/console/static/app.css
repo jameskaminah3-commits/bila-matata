@@ -1200,6 +1200,12 @@ a.card.customer-row:hover { border-color: var(--brand); }
 .shop-sales li:last-child, .shop-entries li:last-child, .shop-list li:last-child, .shop-options li:last-child { border-bottom: 0; }
 .shop-sales li.voided > span:nth-child(2), .shop-sales li.voided .number { text-decoration: line-through; color: var(--muted); }
 .shop-sales .number { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chip.shop-online { background: var(--brand-soft); color: var(--brand); margin-right: 6px; }
+.shop-collect { list-style: none; margin: 0; padding: 0; display: grid; }
+.shop-collect li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 10px; align-items: center; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.shop-collect li:last-child { border-bottom: 0; }
+.shop-collect .number { font-variant-numeric: tabular-nums; white-space: nowrap; font-weight: 600; }
+.shop-collect .actions { grid-column: 1 / -1; }
 .shop-cancel { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
 .shop-cancel input { flex: 1 1 220px; }
 .shop-list li { display: flex; justify-content: space-between; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: 14px; }

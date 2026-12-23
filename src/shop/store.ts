@@ -11,14 +11,15 @@
 //   - a sale is never deleted: it's voided with a reason, and the owner hears;
 //   - one M-Pesa code pays for one sale;
 //   - prices come from the book, never from the screen, unless the way it's
-//     sold is marked "price agreed at the counter" (wholesale).
+//     sold is marked "price agreed at the counter" (wholesale);
+//   - online orders come in by themselves (online.ts), on the day they're confirmed.
 
 import type pg from "pg";
 import { inBusiness } from "../db/tenant.ts";
 import { priceLine, profitOf, qty, reckonDay, type DayInput, type DayReckoning, type Expense, type Move, type Sale, type SellOption, type StockItem } from "./reckon.ts";
 
 export type Book = { enabled: boolean; openingFloatMinor: number; remindAt: string };
-export type Catalog = { items: Array<StockItem & { active: boolean; position: number }>; options: Array<SellOption & { priceOpen: boolean; position: number }> };
+export type Catalog = { items: Array<StockItem & { active: boolean; position: number }>; options: Array<SellOption & { priceOpen: boolean; position: number; priceItemId: string | null }> };
 export type Problem = { ok: false; status: number; error: string; message: string };
 const problem = (status: number, error: string, message: string): Problem => ({ ok: false, status, error, message });
 
@@ -51,17 +52,11 @@ export function dayRefusal(day: string, today: string, manager: boolean): string
   return null;
 }
 
-/** Zaina's online orders on a day (src/orders): beside the counter's sales, never mixed into its cash. */
-export async function onlineOrders(businessId: string, timeZone: string, day: string): Promise<{ count: number; totalMinor: number; paidMinor: number }> {
+/** Online orders not yet confirmed (src/orders): once confirmed, each is a sale in the book (online.ts). */
+export async function onlineWaiting(businessId: string): Promise<{ count: number; totalMinor: number }> {
   return inBusiness(async (_db, client) => {
-    const { rows: [row] } = await client.query(
-      `select
-         (select count(*)::int from orders where business_id = $1 and created_at >= ($2::date::timestamp at time zone $3) and created_at < (($2::date + 1)::timestamp at time zone $3) and status not in ('cancelled', 'expired')) as count,
-         (select coalesce(sum(total_minor), 0) from orders where business_id = $1 and created_at >= ($2::date::timestamp at time zone $3) and created_at < (($2::date + 1)::timestamp at time zone $3) and status not in ('cancelled', 'expired')) as total,
-         (select coalesce(sum(amount_minor), 0) from payments where business_id = $1 and order_id is not null and status = 'succeeded' and settled_at >= ($2::date::timestamp at time zone $3) and settled_at < (($2::date + 1)::timestamp at time zone $3)) as paid`,
-      [businessId, day, timeZone],
-    );
-    return { count: row.count, totalMinor: Number(row.total), paidMinor: Number(row.paid) };
+    const { rows: [row] } = await client.query("select count(*)::int as count, coalesce(sum(total_minor), 0) as total from orders where business_id = $1 and status in ('requested', 'awaiting_payment')", [businessId]);
+    return { count: row.count, totalMinor: Number(row.total) };
   }, businessId);
 }
 
@@ -79,6 +74,7 @@ export async function setBook(businessId: string, change: { enabled?: boolean; o
     const { rows } = await client.query(
       `insert into shop_books (business_id, enabled, opening_float_minor, remind_at) values ($1, coalesce($2, false), coalesce($3, 0), coalesce($4::time, '21:00'))
        on conflict (business_id) do update set enabled = coalesce($2, shop_books.enabled), opening_float_minor = coalesce($3, shop_books.opening_float_minor),
+         online_from = case when $2 is true and not shop_books.enabled then now() else shop_books.online_from end,
          remind_at = coalesce($4::time, shop_books.remind_at), updated_at = now()
        returning enabled, opening_float_minor, to_char(remind_at, 'HH24:MI') as remind_at`,
       [businessId, change.enabled ?? null, change.openingFloatMinor ?? null, change.remindAt ?? null],
@@ -92,11 +88,11 @@ export async function setBook(businessId: string, change: { enabled?: boolean; o
 async function catalogIn(client: pg.PoolClient, businessId: string): Promise<Catalog> {
   const [items, options] = await Promise.all([
     client.query("select id, name, unit, cost_minor, low_level, active, position from shop_stock_items where business_id = $1 order by position, created_at", [businessId]),
-    client.query("select id, stock_item_id, name, kind, unit, price_minor, uses, price_open, active, position from shop_sell_options where business_id = $1 order by position, name", [businessId]),
+    client.query("select id, stock_item_id, name, kind, unit, price_minor, uses, price_open, active, position, price_item_id from shop_sell_options where business_id = $1 order by position, name", [businessId]),
   ]);
   return {
     items: items.rows.map((row) => ({ id: row.id, name: row.name, unit: row.unit, costMinor: num(row.cost_minor), lowLevel: num(row.low_level), active: row.active, position: row.position })),
-    options: options.rows.map((row) => ({ id: row.id, stockItemId: row.stock_item_id, name: row.name, kind: row.kind, unit: row.unit, priceMinor: Number(row.price_minor), uses: Number(row.uses), priceOpen: row.price_open, active: row.active, position: row.position })),
+    options: options.rows.map((row) => ({ id: row.id, stockItemId: row.stock_item_id, name: row.name, kind: row.kind, unit: row.unit, priceMinor: Number(row.price_minor), uses: Number(row.uses), priceOpen: row.price_open, active: row.active, position: row.position, priceItemId: row.price_item_id })),
   };
 }
 
@@ -105,7 +101,7 @@ export async function getCatalog(businessId: string): Promise<Catalog> {
 }
 
 export type ItemInput = { name: string; unit: string; costMinor: number | null; lowLevel: number | null; active: boolean; position: number };
-export type OptionInput = { stockItemId: string | null; name: string; kind: string; unit: string; priceMinor: number; uses: number; priceOpen: boolean; active: boolean; position: number };
+export type OptionInput = { stockItemId: string | null; name: string; kind: string; unit: string; priceMinor: number; uses: number; priceOpen: boolean; active: boolean; position: number; priceItemId?: string | null };
 
 export async function saveItem(businessId: string, input: ItemInput, id?: string): Promise<{ id: string } | null> {
   return inBusiness(async (_db, client) => {
@@ -122,10 +118,19 @@ export async function saveOption(businessId: string, input: OptionInput, id?: st
       const { rows } = await client.query("select 1 from shop_stock_items where business_id = $1 and id = $2", [businessId, input.stockItemId]);
       if (!rows[0]) return problem(400, "invalid_item", "That stock item isn't in this book.");
     }
+    if (input.priceItemId) {
+      // The online menu item it is: this business's own, and one way of selling each.
+      const { rows: [online] } = await client.query("select id from price_items where business_id = $1 and id = $2", [businessId, input.priceItemId]);
+      if (!online) return problem(400, "invalid_online_item", "That isn't on this business's online menu.");
+      const { rows: [taken] } = await client.query("select name from shop_sell_options where business_id = $1 and price_item_id = $2 and id is distinct from $3::uuid", [businessId, input.priceItemId, id ?? null]);
+      if (taken) return problem(409, "online_item_taken", `That online item is already sold as "${taken.name}".`);
+    }
     const values = [businessId, input.stockItemId, input.name, input.kind, input.unit, input.priceMinor, input.uses, input.priceOpen, input.active, input.position];
+    // Left out, the link stays as it was.
+    const link = input.priceItemId === undefined ? undefined : input.priceItemId;
     const { rows } = id
-      ? await client.query("update shop_sell_options set stock_item_id = $2, name = $3, kind = $4, unit = $5, price_minor = $6, uses = $7, price_open = $8, active = $9, position = $10 where business_id = $1 and id = $11 returning id", [...values, id])
-      : await client.query("insert into shop_sell_options (business_id, stock_item_id, name, kind, unit, price_minor, uses, price_open, active, position) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) returning id", values);
+      ? await client.query(`update shop_sell_options set stock_item_id = $2, name = $3, kind = $4, unit = $5, price_minor = $6, uses = $7, price_open = $8, active = $9, position = $10${link === undefined ? "" : ", price_item_id = $12"} where business_id = $1 and id = $11 returning id`, link === undefined ? [...values, id] : [...values, id, link])
+      : await client.query("insert into shop_sell_options (business_id, stock_item_id, name, kind, unit, price_minor, uses, price_open, active, position, price_item_id) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) returning id", [...values, link ?? null]);
     return rows[0] ? { id: rows[0].id } : null;
   }, businessId);
 }
@@ -145,7 +150,7 @@ async function findDay(client: pg.PoolClient, businessId: string, day: string): 
 }
 
 /** The day's row, made on first use with the book's float; locked, so two closes can't cross. */
-async function openDay(client: pg.PoolClient, businessId: string, day: string): Promise<DayRow> {
+export async function openDay(client: pg.PoolClient, businessId: string, day: string): Promise<DayRow> {
   await client.query(
     `insert into shop_days (business_id, day, opening_float_minor)
      values ($1, $2, coalesce((select opening_float_minor from shop_books where business_id = $1), 0))
@@ -156,7 +161,7 @@ async function openDay(client: pg.PoolClient, businessId: string, day: string): 
   return toDay(rows[0]);
 }
 
-export type SaleView = { id: string; soldAt: Date; soldBy: string | null; soldByName: string | null; payment: Sale["payment"]; mpesaCode: string | null; customer: string | null; totalMinor: number; voided: boolean; voidReason: string | null; lines: Array<{ name: string; kind: string; unit: string; quantity: number; unitPriceMinor: number; listPriceMinor: number; totalMinor: number }> };
+export type SaleView = { id: string; soldAt: Date; soldBy: string | null; soldByName: string | null; payment: Sale["payment"]; channel: "counter" | "online"; orderReference: string | null; orderCancelled: boolean; mpesaCode: string | null; customer: string | null; totalMinor: number; voided: boolean; voidReason: string | null; lines: Array<{ name: string; kind: string; unit: string; quantity: number; unitPriceMinor: number; listPriceMinor: number; totalMinor: number }> };
 export type MoveView = Move & { id: string; supplier: string | null; note: string | null; recordedAt: Date; recordedByName: string | null };
 export type ExpenseView = Expense & { id: string; note: string | null; recordedAt: Date; recordedByName: string | null };
 export type DayView = {
@@ -186,7 +191,7 @@ async function dayRecords(client: pg.PoolClient, businessId: string, row: DayRow
     : await Promise.all([
       client.query("select stock_item_id, kind, quantity from shop_counts where business_id = $1 and day_id = $2", [businessId, row!.id]),
       client.query("select id, stock_item_id, kind, quantity, cost_minor, paid_from, supplier, note, recorded_by, recorded_at from shop_moves where business_id = $1 and day_id = $2 order by recorded_at", [businessId, row!.id]),
-      client.query("select id, sold_by, sold_at, payment, mpesa_code, customer, total_minor, voided_at, void_reason from shop_sales where business_id = $1 and day_id = $2 order by sold_at desc", [businessId, row!.id]),
+      client.query("select id, sold_by, sold_at, payment, channel, order_reference, order_cancelled_at, mpesa_code, customer, total_minor, voided_at, void_reason from shop_sales where business_id = $1 and day_id = $2 order by sold_at desc", [businessId, row!.id]),
       client.query("select l.sale_id, l.name, l.kind, l.unit, l.quantity, l.unit_price_minor, l.list_price_minor, l.total_minor, l.stock_item_id, l.stock_used from shop_sale_lines l join shop_sales s on s.id = l.sale_id where l.business_id = $1 and s.day_id = $2", [businessId, row!.id]),
       client.query("select id, category, amount_minor, paid_from, note, recorded_by, recorded_at from shop_expenses where business_id = $1 and day_id = $2 order by recorded_at", [businessId, row!.id]),
     ]);
@@ -197,7 +202,7 @@ async function dayRecords(client: pg.PoolClient, businessId: string, row: DayRow
   for (const line of lines.rows) linesBySale.set(line.sale_id, [...(linesBySale.get(line.sale_id) ?? []), line]);
   const saleViews: SaleView[] = sales.rows.map((sale) => ({
     id: sale.id, soldAt: sale.sold_at, soldBy: sale.sold_by, soldByName: sale.sold_by ? people[sale.sold_by] ?? null : null,
-    payment: sale.payment, mpesaCode: sale.mpesa_code, customer: sale.customer, totalMinor: Number(sale.total_minor),
+    payment: sale.payment, channel: sale.channel, orderReference: sale.order_reference, orderCancelled: sale.order_cancelled_at !== null, mpesaCode: sale.mpesa_code, customer: sale.customer, totalMinor: Number(sale.total_minor),
     voided: sale.voided_at !== null, voidReason: sale.void_reason,
     lines: (linesBySale.get(sale.id) ?? []).map((line) => ({ name: line.name, kind: line.kind, unit: line.unit, quantity: Number(line.quantity), unitPriceMinor: Number(line.unit_price_minor), listPriceMinor: Number(line.list_price_minor), totalMinor: Number(line.total_minor) })),
   }));
@@ -210,7 +215,7 @@ async function dayRecords(client: pg.PoolClient, businessId: string, row: DayRow
     closed: !!row?.closedAt,
     moves: moveViews,
     sales: saleViews.map((sale) => ({
-      soldBy: sale.soldBy, payment: sale.payment, totalMinor: sale.totalMinor, voided: sale.voided,
+      soldBy: sale.soldBy, payment: sale.payment, channel: sale.channel, totalMinor: sale.totalMinor, voided: sale.voided,
       lines: (linesBySale.get(sale.id) ?? []).map((line) => ({ stockItemId: line.stock_item_id, stockUsed: Number(line.stock_used), quantity: Number(line.quantity), totalMinor: Number(line.total_minor), unitPriceMinor: Number(line.unit_price_minor), listPriceMinor: Number(line.list_price_minor), kind: line.kind })),
     })),
     expenses: expenseViews,
@@ -341,11 +346,12 @@ export async function recordSale(businessId: string, day: string, input: SaleInp
 export async function voidSale(businessId: string, saleId: string, reason: string, userId: string, manager: boolean): Promise<{ ok: true; totalMinor: number; day: string; soldBy: string | null } | Problem> {
   return inBusiness(async (_db, client) => {
     const { rows } = await client.query(
-      "select s.id, s.sold_by, s.total_minor, s.voided_at, d.closed_at, to_char(d.day, 'YYYY-MM-DD') as day from shop_sales s join shop_days d on d.id = s.day_id where s.business_id = $1 and s.id = $2 for update of s",
+      "select s.id, s.sold_by, s.channel, s.total_minor, s.voided_at, d.closed_at, to_char(d.day, 'YYYY-MM-DD') as day from shop_sales s join shop_days d on d.id = s.day_id where s.business_id = $1 and s.id = $2 for update of s",
       [businessId, saleId],
     );
     const sale = rows[0];
     if (!sale) return problem(404, "not_found", "That sale isn't in this book.");
+    if (sale.channel === "online" && !manager) return problem(403, "online_order", "That's an online order: cancel the order itself under Orders, and it leaves the book.");
     if (sale.voided_at) return problem(409, "already_voided", "That sale was already cancelled.");
     if (sale.closed_at) return problem(409, "day_closed", "That day is closed. A manager can reopen it first.");
     if (!manager && sale.sold_by !== userId) return problem(403, "not_yours", "You can cancel only your own sales. Ask a manager.");
@@ -447,7 +453,7 @@ export async function reopenDay(businessId: string, day: string): Promise<{ ok: 
 export type PeriodView = ReturnType<typeof profitOf> & {
   from: string;
   to: string;
-  daily: Array<{ day: string; closed: boolean; salesMinor: number; cashMinor: number; mpesaMinor: number; creditMinor: number; expensesMinor: number; unrecordedMinor: number; cashDifferenceMinor: number | null; mpesaDifferenceMinor: number | null; closedByName: string | null }>;
+  daily: Array<{ day: string; closed: boolean; salesMinor: number; onlineMinor: number; cashMinor: number; mpesaMinor: number; creditMinor: number; expensesMinor: number; unrecordedMinor: number; cashDifferenceMinor: number | null; mpesaDifferenceMinor: number | null; closedByName: string | null }>;
   byPerson: Record<string, { name: string; count: number; totalMinor: number; shortMinor: number }>;
 };
 
@@ -465,7 +471,7 @@ export async function getPeriod(businessId: string, from: string, to: string): P
     const byPerson: PeriodView["byPerson"] = {};
     for (const day of days) {
       for (const [id, sold] of Object.entries(day.reckoning.sales.byPerson)) {
-        byPerson[id] ??= { name: people[id] ?? "Someone who left", count: 0, totalMinor: 0, shortMinor: 0 };
+        byPerson[id] ??= { name: id === "online" ? "Online orders" : people[id] ?? "Someone who left", count: 0, totalMinor: 0, shortMinor: 0 };
         byPerson[id].count += sold.count;
         byPerson[id].totalMinor += sold.totalMinor;
       }
@@ -480,7 +486,7 @@ export async function getPeriod(businessId: string, from: string, to: string): P
       ...profit, from, to, byPerson,
       daily: days.map((day) => ({
         day: day.row.day, closed: day.closed,
-        salesMinor: day.reckoning.sales.totalMinor,
+        salesMinor: day.reckoning.sales.totalMinor, onlineMinor: day.reckoning.sales.byChannel.online.totalMinor,
         cashMinor: day.reckoning.sales.byPayment.cash, mpesaMinor: day.reckoning.sales.byPayment.mpesa, creditMinor: day.reckoning.sales.byPayment.credit,
         expensesMinor: day.expenses.reduce((total, expense) => total + expense.amountMinor, 0),
         unrecordedMinor: day.reckoning.unrecordedMinor,
@@ -488,5 +494,24 @@ export async function getPeriod(businessId: string, from: string, to: string): P
         closedByName: day.view.closedByName,
       })),
     };
+  }, businessId);
+}
+
+// ── Orders paid on delivery ──
+
+/** An online order paid on delivery, once the money is in: cash in the drawer or M-Pesa to the till. */
+export async function settleOnline(businessId: string, saleId: string, payment: "cash" | "mpesa"): Promise<{ ok: true; reference: string | null; totalMinor: number } | Problem> {
+  return inBusiness(async (_db, client) => {
+    const { rows: [sale] } = await client.query(
+      `select s.id, s.payment, s.order_reference, s.total_minor, s.voided_at, d.closed_at from shop_sales s join shop_days d on d.id = s.day_id
+       where s.business_id = $1 and s.id = $2 and s.channel = 'online' for update of s`,
+      [businessId, saleId],
+    );
+    if (!sale) return problem(404, "not_found", "That online order isn't in this book.");
+    if (sale.voided_at) return problem(409, "already_voided", "That order's sale was cancelled.");
+    if (sale.closed_at) return problem(409, "day_closed", "That day is closed. A manager can reopen it first.");
+    if (sale.payment !== "on_delivery" && sale.payment !== "cash" && sale.payment !== "mpesa") return problem(409, "paid_online", "That order was paid online, so it's in neither the drawer nor the till.");
+    await client.query("update shop_sales set payment = $3 where business_id = $1 and id = $2", [businessId, saleId, payment]);
+    return { ok: true as const, reference: sale.order_reference, totalMinor: Number(sale.total_minor) };
   }, businessId);
 }
