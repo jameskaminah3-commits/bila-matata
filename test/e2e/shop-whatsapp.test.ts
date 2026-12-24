@@ -60,7 +60,7 @@ before(async () => {
   assert.equal((await api("PUT", "/v1/staff/businesses/nyama/whatsapp", { phone_number_id: NUMBER_ID, waba_id: "900800700555", access_token: "EAAG-test-token-0000000000" }, tokens.ops)).status, 200);
   for (const [who, number] of [["owner", OWNER], ["juma", ATTENDANT]] as const) {
     const code = (await api("POST", "/v1/staff/businesses/nyama/my-whatsapp", {}, tokens[who])).body.code;
-    assert.match(await whatsapp(number, `LINK ${code}`), /^Linked\. This number now manages Nyama Choice/);
+    assert.match(await whatsapp(number, `LINK ${code}`), /^Karibu, [^!]+! Linked\. This number now manages Nyama Choice/);
   }
 });
 

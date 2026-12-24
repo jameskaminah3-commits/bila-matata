@@ -93,7 +93,7 @@ test("without the line, a business with no number can't link; only an admin give
 
 test("the attendant links on Bila Matata's number, and keeps the butchery's book there: every reply headed with its name", async () => {
   const linked = await whatsapp(ATTENDANT, `LINK ${await codeFor("tetrak", tokens.otieno)}`);
-  assert.match(linked, /^\*Tetrak Butchery\*\nLinked\. This number now keeps Tetrak Butchery's shop book with Zaina\./);
+  assert.match(linked, /^\*Tetrak Butchery\*\nKaribu, Otieno! Linked\. This number now keeps Tetrak Butchery's shop book with Zaina\./);
   assert.match(linked, /This is Bila Matata's WhatsApp, which Tetrak Butchery uses for now: what you send here goes to Tetrak Butchery only\./);
   assert.equal(last(ATTENDANT).phoneNumberId, STUDIO_NUMBER);
   assert.match(await whatsapp(ATTENDANT, "MENU"), /^\*Tetrak Butchery\*\n/);
@@ -135,7 +135,7 @@ test("a code that would fit both teams links nobody", async () => {
 test("the owner on both teams: the one linked last answers, SWITCH changes it, and each reply says which", async () => {
   assert.match(await whatsapp(OWNER, `LINK ${await codeFor("bilamatata", tokens.owner)}`), /Linked\. This number now manages Bila Matata/);
   const linked = await whatsapp(OWNER, `LINK ${await codeFor("tetrak", tokens.owner)}`);
-  assert.match(linked, /^\*Tetrak Butchery\*\nLinked\./);
+  assert.match(linked, /^\*Tetrak Butchery\*\nKaribu, Boss! Linked\./);
   assert.match(linked, /send SWITCH to change business/);
   assert.match(await whatsapp(OWNER, "today"), /^\*Tetrak Butchery\*\n/);
   await whatsapp(OWNER, "SWITCH");
@@ -156,6 +156,55 @@ test("the line taken away: the attendant is just the studio's customer there; gi
   assert.equal((await platform.db.query("select count(*)::int as n from chat_sessions where business_id = 'bilamatata' and customer_address = $1", [ATTENDANT])).rows[0].n, 1);
   assert.equal((await api("PUT", "/v1/platform/businesses/tetrak/whatsapp-line", { on: true }, tokens.ops)).status, 200);
   assert.match(await whatsapp(ATTENDANT, "MENU"), /^\*Tetrak Butchery\*\n/);
+});
+
+test("an attendant with no email joins by scanning a code: only from their own phone, and only a manager hands it out", async () => {
+  const WANJIRU = "254700777444";
+  // An attendant can't add people.
+  assert.equal((await tetrak("POST", "/team/whatsapp", { name: "Wanjiru" }, tokens.otieno)).status, 403);
+  const added = await tetrak("POST", "/team/whatsapp", { name: "  Wanjiru   Achieng " });
+  assert.equal(added.status, 201, JSON.stringify(added.body));
+  const join = added.body;
+  assert.equal(join.name, "Wanjiru Achieng");
+  assert.match(join.message, /^LINK \d{6}$/);
+  // The QR opens WhatsApp to the line's number with the message written.
+  assert.match(join.link, /^https:\/\/wa\.me\/\d{9,15}\?text=LINK%20\d{6}$/);
+  assert.ok(join.link.endsWith(encodeURIComponent(join.message)) && join.business_number && join.shared_line);
+  assert.match(join.qr_svg, /^<svg/);
+  assert.ok(Date.parse(join.expires_at) - Date.now() > 23 * 3_600_000, "good for a day");
+  const member = async (userId: string) => (await tetrak("GET", "/members")).body.members.find((entry: any) => entry.userId === userId);
+  const her = await member(join.user_id);
+  assert.deepEqual([her.role, her.email, her.whatsappOnly, her.whatsappLinked], ["agent", null, true, false]);
+
+  // The owner trying it on their own phone, already theirs here: kept, and the code still works.
+  assert.match(await whatsapp(OWNER, join.message), /This WhatsApp number is already Boss's at Tetrak Butchery, so it wasn't changed\. The code still works: send it from the new person's own phone/);
+  // Her own phone: joined, welcomed, and keeping the book.
+  assert.match(await whatsapp(WANJIRU, join.message), /Karibu, Wanjiru! Linked\. This number now keeps Tetrak Butchery's shop book/);
+  assert.equal((await member(join.user_id)).whatsappLinked, true);
+  const boss = (await tetrak("GET", "/members")).body.members.find((entry: any) => entry.name === "Boss");
+  assert.equal(boss.whatsappLinked, true, "the owner's own number is still theirs");
+  assert.match(await whatsapp(WANJIRU, "pork 1 cash"), /Pork \(retail\) 1 kg × KSh 550/);
+  assert.match(await whatsapp(WANJIRU, "YES"), /Saved: KSh 550\./);
+
+  // No email and no sign-in: never reached, or promoted, by an address.
+  const email = (await platform.db.query("select email from staff_users where id = $1", [join.user_id])).rows[0].email as string;
+  assert.match(email, /^wa-[0-9a-f]{20}@whatsapp\.invalid$/);
+  assert.equal((await tetrak("POST", "/members", { email, role: "manager" })).status, 400);
+  assert.notEqual((await api("POST", "/v1/staff/login", { email, password: PASSWORD })).status, 200);
+  // Only for someone below: not the owner's own number, and not by an attendant.
+  assert.equal((await tetrak("POST", `/team/${boss.userId}/whatsapp-code`)).status, 403);
+  assert.equal((await tetrak("POST", `/team/${join.user_id}/whatsapp-code`, undefined, tokens.otieno)).status, 403);
+  assert.equal((await tetrak("DELETE", `/team/${join.user_id}/whatsapp`, undefined, tokens.otieno)).status, 403);
+
+  // A lost phone: unlinked, and a new code for the new one.
+  assert.equal((await tetrak("DELETE", `/team/${join.user_id}/whatsapp`)).status, 200);
+  assert.equal((await member(join.user_id)).whatsappLinked, false);
+  const again = await tetrak("POST", `/team/${join.user_id}/whatsapp-code`);
+  assert.equal(again.status, 201);
+  assert.match(again.body.message, /^LINK \d{6}$/);
+  // Off the team: their number is let go too.
+  assert.equal((await tetrak("DELETE", `/members/${join.user_id}`)).status, 200);
+  assert.equal((await platform.db.query("select count(*)::int as n from staff_whatsapp where user_id = $1", [join.user_id])).rows[0].n, 0);
 });
 
 test("the butchery connects its own number: that one takes over, nobody links again, and the old line points there", async () => {

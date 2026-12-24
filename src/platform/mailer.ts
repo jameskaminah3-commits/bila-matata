@@ -16,6 +16,8 @@ export const mailerConfigured = () => config !== null;
 
 /** Sends one plain-text email. False (and logged) when it couldn't be sent. */
 export async function sendEmail(input: { to: string; subject: string; text: string }): Promise<boolean> {
+  // A team member who joined by WhatsApp has no email: their address is a reserved one that goes nowhere.
+  if (/\.invalid$/i.test(input.to.trim())) return false;
   if (!config) {
     console.warn("[mailer] no email provider is configured: an email wasn't sent");
     return false;

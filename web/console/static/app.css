@@ -1242,3 +1242,29 @@ a.card.customer-row:hover { border-color: var(--brand); }
 /* Shop book: the quick sale, by its money alone */
 .shop-tile-quick { border-style: dashed; }
 .shop-quick-name { flex: 1 1 180px; min-width: 0; font-size: 16px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); }
+
+/* Team: an attendant joining by WhatsApp (pages/team.tsx). The QR stays dark on white in either theme, so phones read it. */
+.chip.team-wa { margin: 6px 0 0; }
+.chip.team-wa.on { background: var(--success-soft); color: var(--success); }
+.team-join { display: grid; gap: 14px; justify-items: center; text-align: left; }
+.team-join-qr { width: 220px; height: 220px; max-width: 100%; padding: 10px; border-radius: 16px; background: #ffffff; border: 1px solid var(--line); image-rendering: pixelated; box-sizing: content-box; }
+.team-join-steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; justify-self: stretch; }
+.team-join > p, .team-join > .actions { justify-self: stretch; margin: 0; }
+.team-join-code { font-size: 15px; font-weight: 700; letter-spacing: .06em; padding: 2px 8px; border-radius: 8px; background: var(--surface-2); white-space: nowrap; }
+.team-joined { display: flex; align-items: center; gap: 8px; font-size: 17px; font-weight: 650; margin: 0; }
+/* Team on a phone: each person a card (name and role on top, actions below) instead of a squeezed table. */
+@media (max-width: 640px) {
+  .team-table thead { display: none; }
+  .team-table, .team-table tbody { display: block; width: 100%; }
+  .team-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+  .team-table tr:last-child { border-bottom: 0; }
+  .team-table td { display: block; padding: 0; border: 0; min-width: 0; }
+  .team-table td:nth-child(2) { justify-self: end; text-transform: capitalize; }
+  .team-table td:nth-child(2) select { min-width: 112px; }
+  .team-table td.team-chats { grid-column: 1 / -1; font-size: 13px; color: var(--text-2); }
+  .team-table td.team-chats::before { content: attr(data-label) ": "; color: var(--muted); }
+  .team-table td.team-chats.none { display: none; }
+  .team-table td.row-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-start; }
+  .team-table td.row-actions:empty { display: none; }
+  .team-table tbody tr:hover td { background: transparent; }
+}

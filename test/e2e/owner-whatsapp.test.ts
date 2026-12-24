@@ -55,7 +55,7 @@ async function whatsapp(from: string, body: string, numberId = NUMBER_ID): Promi
 async function link(from: string, token: string) {
   const code = (await api("POST", "/v1/staff/businesses/kibanda/my-whatsapp", {}, token)).body.code as string;
   assert.match(code, /^\d{6}$/);
-  assert.match(await whatsapp(from, `LINK ${code}`), /^Linked\. This number now manages Kibanda Kitchen/);
+  assert.match(await whatsapp(from, `LINK ${code}`), /^Karibu, [^!]+! Linked\. This number now manages Kibanda Kitchen/);
 }
 
 before(async () => {

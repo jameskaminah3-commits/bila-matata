@@ -309,12 +309,17 @@ export function registerStaffAccountRoutes(app: Express, config: PlatformConfig)
   app.get(`${base}/members`, staff, requireBusinessRole("manager"), async (req: Request, res: Response, next: NextFunction) => {
     try {
       const members = await inBusiness((db) => db
-        .select({ userId: staffMemberships.userId, role: staffMemberships.role, email: staffUsers.email, name: staffUsers.name, since: staffMemberships.createdAt })
+        .select({
+          userId: staffMemberships.userId, role: staffMemberships.role, email: staffUsers.email, name: staffUsers.name, since: staffMemberships.createdAt,
+          // Whether their WhatsApp is linked (never the number itself), so the Team page can offer a join code.
+          whatsappLinked: sql<boolean>`exists (select 1 from staff_whatsapp w where w.business_id = ${staffMemberships.businessId} and w.user_id = ${staffMemberships.userId} and w.address is not null)`,
+        })
         .from(staffMemberships)
         .innerJoin(staffUsers, eq(staffUsers.id, staffMemberships.userId))
         .where(eq(staffMemberships.businessId, staffOf(req).business!.id))
         .orderBy(staffUsers.name));
-      res.json({ members });
+      // Joined by WhatsApp: no email to show (theirs is a reserved address that goes nowhere).
+      res.json({ members: members.map((member) => member.email.endsWith("@whatsapp.invalid") ? { ...member, email: null, whatsappOnly: true } : { ...member, whatsappOnly: false }) });
     } catch (error) {
       next(error);
     }
@@ -330,6 +335,8 @@ export function registerStaffAccountRoutes(app: Express, config: PlatformConfig)
       }
       const email = typeof req.body?.email === "string" ? req.body.email.trim().toLowerCase() : "";
       if (!EMAIL.test(email)) return res.status(400).json({ error: "invalid_email" });
+      // WhatsApp-only attendants (src/owner/routes.ts) are never reached, or promoted, by an address.
+      if (email.endsWith(".invalid")) return res.status(400).json({ error: "invalid_email", message: "Someone who joined by WhatsApp stays an attendant: add a manager with their own email." });
 
       let user = await findStaffByEmail(email);
       let invited = false;
@@ -388,6 +395,8 @@ export function registerStaffAccountRoutes(app: Express, config: PlatformConfig)
           if ((owners?.count ?? 0) <= 1) return { status: 409, body: { error: "last_owner", message: "A business needs at least one owner." } };
         }
         await db.delete(staffMemberships).where(and(eq(staffMemberships.businessId, business!.id), eq(staffMemberships.userId, member.userId)));
+        // Their WhatsApp stops working for the business too, and would need linking again if they came back.
+        await db.execute(sql`delete from staff_whatsapp where business_id = ${business!.id} and user_id = ${member.userId}`);
         return { status: 200, body: { removed: member.userId } };
       });
       res.status(outcome.status).json(outcome.body);

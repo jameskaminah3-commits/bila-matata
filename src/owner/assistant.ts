@@ -61,14 +61,26 @@ const SWITCH = /^\s*(switch|switch business|change business|badilisha|badili bia
 
 // ── Linking a number ──────────────────────────────────────────────────
 
-/** A fresh code for this team member to send from their phone (15 minutes). */
-export async function newLinkCode(businessId: string, userId: string): Promise<{ code: string; expiresAt: Date }> {
-  const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
-  const expiresAt = new Date(Date.now() + 15 * 60_000);
-  await inBusiness((_db, client) => client.query(
-    `insert into staff_whatsapp (business_id, user_id, link_code, link_expires_at) values ($1, $2, $3, $4)
-     on conflict (business_id, user_id) do update set link_code = $3, link_expires_at = $4`, [businessId, userId, code, expiresAt]), businessId);
-  return { code, expiresAt };
+/**
+ * A fresh code for this team member to send from their phone: 15 minutes
+ * when they ask for it themselves, a day when a manager hands it to an
+ * attendant (a QR to scan). Guessing is capped at 5 tries an hour a number
+ * (linkFrom), so a day's code is as safe as a quarter hour's.
+ */
+export async function newLinkCode(businessId: string, userId: string, minutes = 15): Promise<{ code: string; expiresAt: Date }> {
+  const expiresAt = new Date(Date.now() + minutes * 60_000);
+  for (let attempt = 0; ; attempt++) {
+    const code = String(randomInt(0, 1_000_000)).padStart(6, "0");
+    try {
+      await inBusiness((_db, client) => client.query(
+        `insert into staff_whatsapp (business_id, user_id, link_code, link_expires_at) values ($1, $2, $3, $4)
+         on conflict (business_id, user_id) do update set link_code = $3, link_expires_at = $4`, [businessId, userId, code, expiresAt]), businessId);
+      return { code, expiresAt };
+    } catch (error) {
+      // Another live code in the business is the same (one in a million): another is drawn.
+      if ((error as { code?: string }).code !== "23505" || attempt >= 4) throw error;
+    }
+  }
 }
 
 export async function linkedNumber(businessId: string, userId: string): Promise<{ address: string | null; code: string | null; expiresAt: Date | null }> {
@@ -196,14 +208,24 @@ export async function takeOwnerMessage(ctx: WhatsappContext, business: Business,
   return true;
 }
 
-/** Links the number to whoever's code it is, in that business; their user id, or null. */
-async function linkIn(businessId: string, code: string, address: string, userId?: string): Promise<string | null> {
+/**
+ * Links the number to whoever's code it is, in that business: their user id;
+ * who already has the number there, when it's someone else's; or null.
+ */
+async function linkIn(businessId: string, code: string, address: string, userId?: string): Promise<string | { takenBy: string } | null> {
   return inBusiness(async (_db, client) => {
     const { rows: [row] } = await client.query<{ user_id: string }>(
       "select user_id from staff_whatsapp where business_id = $1 and link_code = $2 and link_expires_at > now() and ($3::uuid is null or user_id = $3)", [businessId, code, userId ?? null]);
     if (!row) return null;
-    // A number belongs to one team member at a time.
-    await client.query("update staff_whatsapp set address = null where business_id = $1 and address = $2 and user_id <> $3", [businessId, address, row.user_id]);
+    // A number belongs to one team member at a time. Someone who has left lets go of it; someone
+    // still on the team keeps it (the owner trying an attendant's code on their own phone), and the
+    // code stays good for the right phone.
+    await client.query(
+      `update staff_whatsapp w set address = null where w.business_id = $1 and w.address = $2 and w.user_id <> $3
+         and not exists (select 1 from staff_memberships m where m.business_id = w.business_id and m.user_id = w.user_id)`, [businessId, address, row.user_id]);
+    const { rows: [holder] } = await client.query<{ name: string }>(
+      "select u.name from staff_whatsapp w join staff_users u on u.id = w.user_id where w.business_id = $1 and w.address = $2 and w.user_id <> $3", [businessId, address, row.user_id]);
+    if (holder) return { takenBy: holder.name };
     await client.query("update staff_whatsapp set address = $3, linked_at = now(), line_chosen_at = now(), link_code = null, link_expires_at = null where business_id = $1 and user_id = $2", [businessId, row.user_id, address]);
     return row.user_id;
   }, businessId);
@@ -218,7 +240,7 @@ async function linkFrom(ctx: WhatsappContext, line: Business, address: string, c
   const owner = line.id === STUDIO.businessId ? await lineCodeOwner(code) : null;
   const ownCode = await inBusiness(async (_db, client) => (await client.query(
     "select 1 from staff_whatsapp where business_id = $1 and link_code = $2 and link_expires_at > now()", [line.id, code])).rowCount === 1, line.id);
-  let linked: string | null = null;
+  let linked: string | { takenBy: string } | null = null;
   if (ownCode && !owner) linked = await linkIn(line.id, code, address);
   else if (owner && !ownCode) {
     const other = await anyBusinessById(owner.businessId);
@@ -226,7 +248,11 @@ async function linkFrom(ctx: WhatsappContext, line: Business, address: string, c
     if (linked && other) business = other;
   }
   if (!linked) {
-    await reply(ctx, line, null, address, "That code isn't valid or has expired. Get a new one in the dashboard: tap the bell, then Link my WhatsApp number.");
+    await reply(ctx, line, null, address, "That code isn't valid or has expired. Ask for a new one: a manager can show it under Team, or tap the bell in the dashboard, then Link my WhatsApp number.");
+    return;
+  }
+  if (typeof linked !== "string") {
+    await reply(ctx, line, null, address, `This WhatsApp number is already ${linked.takenBy}'s at ${business.name}, so it wasn't changed. The code still works: send it from the new person's own phone. To give this number to someone else, unlink it first under Team.`);
     return;
   }
   const staff = await staffForNumber(business.id, address);
@@ -239,7 +265,8 @@ async function linkFrom(ctx: WhatsappContext, line: Business, address: string, c
     ? `\nThis is Bila Matata's WhatsApp, which ${business.name} uses for now: what you send here goes to ${business.name} only.`
     : "";
   const switching = others.length ? `\nThis number is on more than one team here: send SWITCH to change business.` : "";
-  await reply(ctx, business, staff, address, (shop
+  const hello = staff ? `Karibu, ${staff.name.split(" ")[0]}! ` : "";
+  await reply(ctx, business, staff, address, hello + (shop
     ? `Linked. This number now keeps ${business.name}'s shop book with Zaina. Send MENU to start, or a sale like "${shop.options.find((option) => option.active)?.name.toLowerCase() ?? "sold 1200"} ${shop.options.length ? "2 " : ""}cash". Nothing is saved until you tap YES.\nKwa Kiswahili, tuma KISWAHILI.`
     : `Linked. This number now manages ${business.name} with Zaina. Try "How many orders today?" or "Change the price of chicken to 450". Nothing changes until you reply YES.`) + onLine + switching);
 }

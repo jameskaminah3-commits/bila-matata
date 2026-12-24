@@ -196,7 +196,8 @@ export type KnowledgeSourceRow = {
   characters: number;
 };
 
-export type Member = { userId: string; role: Role; email: string; name: string; since: string };
+/** whatsappOnly: joined by WhatsApp with a code (no email or dashboard sign-in); whatsappLinked: their WhatsApp works for the business. */
+export type Member = { userId: string; role: Role; email: string | null; name: string; since: string; whatsappLinked?: boolean; whatsappOnly?: boolean };
 
 // ── Rooms and bookings (Phase 4) ──────────────────────────────────────
 

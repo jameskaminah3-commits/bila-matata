@@ -95,7 +95,7 @@ before(async () => {
   assert.equal((await staff("PUT", "/whatsapp", { phone_number_id: NUMBER_ID, waba_id: "900800700666", access_token: "EAAG-test-token-0000000000" }, tokens.ops)).status, 200);
   for (const [who, number] of [["owner", OWNER], ["juma", ATTENDANT]] as const) {
     const code = (await staff("POST", "/my-whatsapp", {}, tokens[who])).body.code;
-    assert.match(await whatsapp(number, `LINK ${code}`), /^Linked\./);
+    assert.match(await whatsapp(number, `LINK ${code}`), /^Karibu, [^!]+! Linked\./);
   }
 });
 
