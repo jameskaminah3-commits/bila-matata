@@ -269,7 +269,8 @@ export function registerShopRoutes(app: Express, secret: string): void {
     if (!saved.ok) return send(res, saved);
     // Less this morning than last night: the owner hears at once.
     if (kind === "opening") await checkOvernight(who.business, day, staffOf(req).user.name);
-    res.json(await dayFor(who, day));
+    // A late morning count: what it was taken as (store.ts).
+    res.json({ ...(await dayFor(who, day)), added_back: saved.addedBack.map((entry) => ({ item_id: entry.itemId, counted: entry.counted, opening: entry.opening })) });
   }));
 
   app.post(`${base}/days/:day/sales`, staff, requireBusinessRole("agent"), json, onDay(async (req, res, who, day) => {

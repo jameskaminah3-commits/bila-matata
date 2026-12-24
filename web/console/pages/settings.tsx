@@ -456,6 +456,9 @@ function Whatsapp(props: { businessId: string; role: Role; admin: boolean }) {
         ) : (
           <p className="muted">Customers who message your WhatsApp number get Zaina's answers there, and your team replies from this console. The number can't be used in the WhatsApp Business phone app at the same time.</p>
         )}
+        {state.data.shared_line ? (
+          <p className="message">For now your team uses Bila Matata's WhatsApp number for the shop book and alerts (bell → Link my WhatsApp number). Connect your own number here when you're ready: your team then just writes to it, with nothing to link again, and your customers can chat and order with Zaina on it.</p>
+        ) : null}
         {state.data.chat_link ? (
           <div className="stack-tight">
             <p className="small">Your click-to-chat link, for your website, Instagram, Facebook, Google profile and printed menus: <a href={state.data.chat_link} target="_blank" rel="noopener noreferrer">{state.data.chat_link}</a></p>

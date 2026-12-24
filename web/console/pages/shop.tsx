@@ -60,8 +60,8 @@ const dayLabel = (day: string) => new Date(`${day}T12:00:00Z`).toLocaleDateStrin
 const plusDays = (day: string, days: number) => new Date(Date.parse(`${day}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 const PAYMENTS: Array<{ id: "cash" | "mpesa" | "credit"; label: string }> = [{ id: "cash", label: "Cash" }, { id: "mpesa", label: "M-Pesa" }, { id: "credit", label: "Credit" }];
 /** A sale's lines: the counter's way ("Beef 2 kg"), or an online order's, as the customer ordered ("2 × Beef 1 kg, Delivery"). */
-const linesText = (lines: Array<{ name: string; quantity: number; unit: string }>, online: boolean) =>
-  lines.map((line) => (!online ? `${line.name} ${amount(line.quantity)} ${line.unit}` : line.unit === "trip" || line.unit === "order" ? line.name : `${amount(line.quantity)} × ${line.name}`)).join(", ");
+const linesText = (lines: Array<{ name: string; kind?: string; quantity: number; unit: string }>, online: boolean) =>
+  lines.map((line) => (!online ? `${line.name}${line.kind === "wholesale" || line.kind === "cooked" ? ` (${line.kind})` : ""} ${amount(line.quantity)} ${line.unit}` : line.unit === "trip" || line.unit === "order" ? line.name : `${amount(line.quantity)} × ${line.name}`)).join(", ");
 const paidChip = (sale: SaleRow) => (sale.payment === "mpesa" ? "M-Pesa" : sale.payment === "credit" ? `Credit: ${sale.customer}` : sale.payment === "online" ? "Paid online" : sale.payment === "on_delivery" ? "To collect" : "Cash");
 const KIND_LABEL: Record<string, string> = { retail: "Retail", wholesale: "Wholesale", cooked: "Cooked", service: "Services" };
 const kindLabel = (kind: string) => KIND_LABEL[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1);
@@ -108,6 +108,8 @@ type CartLine = { key: string; option: Option; mode: "quantity" | "amount"; valu
 /** A sale by its money alone, for what isn't in the book: the smallest shop's whole counter. */
 const QUICK: Option = { id: "", stockItemId: null, name: "Quick sale", kind: "other", unit: "sale", priceMinor: 0, uses: 1, priceOpen: false, active: true, position: 0, priceItemId: null };
 const isQuick = (option: Option) => option.id === "";
+/** Cooked meat by the kilo is asked for by the money ("100 bob of choma"): its line opens on By money. */
+const byMoneyFirst = (option: Option) => isQuick(option) || (option.kind === "cooked" && /^(kg|g|kgs|kilo)$/i.test(option.unit) && !option.priceOpen);
 type Queued = { day: string; body: Record<string, unknown>; label: string; problem?: string };
 
 function useQueue(businessId: string, onSent: () => void) {
@@ -195,7 +197,7 @@ function SellTab(props: { businessId: string; shop: Extract<Shop, { enabled: tru
         <ClosedCard view={view} manager={props.manager} />
       ) : (
         <>
-          {items.length ? <CountCard key={`${day}-opening`} businessId={props.businessId} day={day} kind="opening" items={items} counts={view.counts.opening} done={openingDone} onSaved={refresh} /> : null}
+          {items.length ? <CountCard key={`${day}-opening`} businessId={props.businessId} day={day} kind="opening" items={items} counts={view.counts.opening} done={openingDone} started={view.sales.some((sale) => !sale.voided) || view.moves.length > 0} onSaved={refresh} /> : null}
           <Counter businessId={props.businessId} day={day} options={options} items={shop.items} onSold={refresh} onQueued={queue.add} />
           <ToCollectCard businessId={props.businessId} view={view} onChanged={refresh} />
           <TheirSales businessId={props.businessId} view={view} onChanged={refresh} />
@@ -219,14 +221,24 @@ function QueueNotice(props: { queue: Queued[]; onDrop: (index: number) => void; 
   );
 }
 
-function CountCard(props: { businessId: string; day: string; kind: "opening" | "closing"; items: Item[]; counts: Record<string, number>; done: boolean; onSaved: () => Promise<void> }) {
+/** What a late morning count was taken as, kept for the day while the page reloads around it. */
+type AddedBack = Array<{ item_id: string; counted: number; opening: number }>;
+const addedBackNotes = new Map<string, AddedBack>();
+
+function CountCard(props: { businessId: string; day: string; kind: "opening" | "closing"; items: Item[]; counts: Record<string, number>; done: boolean; started: boolean; onSaved: () => Promise<void> }) {
   const [open, setOpen] = useState(!props.done);
   const [values, setValues] = useState<Record<string, string>>(() => Object.fromEntries(props.items.map((item) => [item.id, props.counts[item.id] === undefined ? "" : String(props.counts[item.id])])));
+  const noteKey = `${props.businessId}:${props.day}`;
+  const [addedBack, setAddedBack] = useState<AddedBack>(() => addedBackNotes.get(noteKey) ?? []);
   const action = useAction();
+  const itemOf = (id: string) => props.items.find((item) => item.id === id);
+  // Counted after the first sale: the shelf then, so the morning is worked back (store.ts).
+  const late = props.started && props.items.some((item) => props.counts[item.id] === undefined);
   if (!open) {
     return (
       <section className="card shop-done">
         <p><span className="shop-tick" aria-hidden="true">✓</span> Morning count done: {props.items.map((item) => `${item.name} ${amount(props.counts[item.id])} ${item.unit}`).join(" · ")}</p>
+        {addedBack.length ? <p className="muted small">Counted after sales had started, so what left since was added back: {addedBack.map((entry) => `${itemOf(entry.item_id)?.name} ${amount(entry.counted)} counted → ${amount(entry.opening)} ${itemOf(entry.item_id)?.unit} this morning`).join(" · ")}.</p> : null}
         <div><Button small kind="ghost" onClick={() => setOpen(true)}>Change</Button></div>
       </section>
     );
@@ -234,14 +246,18 @@ function CountCard(props: { businessId: string; day: string; kind: "opening" | "
   const save = () => action.run(async () => {
     const counts = props.items.filter((item) => values[item.id] !== "").map((item) => ({ item_id: item.id, quantity: Number(values[item.id]) }));
     if (counts.length < props.items.length) throw new Error("Count every item: enter 0 for one that's finished.");
-    await api("PUT", businessPath(props.businessId, `/shop/days/${props.day}/counts`), { kind: props.kind, counts });
+    const saved = await api<{ added_back?: AddedBack }>("PUT", businessPath(props.businessId, `/shop/days/${props.day}/counts`), { kind: props.kind, counts });
+    addedBackNotes.set(noteKey, saved.added_back ?? []);
+    setAddedBack(saved.added_back ?? []);
     await props.onSaved();
     setOpen(false);
   });
   return (
     <section className="card stack-tight">
       <h2>Morning count</h2>
-      <p className="muted small">Weigh or count what's in stock before the first sale. Enter 0 for anything finished.</p>
+      <p className="muted small">{late
+        ? "Sales are already in today's book: count what's on the shelf now. What's been sold since the morning is added back for you. Enter 0 for anything finished."
+        : "Weigh or count what's in stock before the first sale. Enter 0 for anything finished."}</p>
       <form className="shop-counts" onSubmit={(event) => { event.preventDefault(); void save(); }}>
         {props.items.map((item) => (
           <label key={item.id} className="shop-count">
@@ -271,7 +287,7 @@ function Counter(props: { businessId: string; day: string; options: Option[]; it
 
   const add = (option: Option) => {
     setDone(null);
-    setCart([...cart, { key: ref(), option, mode: isQuick(option) ? "amount" : "quantity", value: "", price: String(option.priceMinor / 100), label: "" }]);
+    setCart([...cart, { key: ref(), option, mode: byMoneyFirst(option) ? "amount" : "quantity", value: "", price: String(option.priceMinor / 100), label: "" }]);
   };
   const update = (key: string, change: Partial<CartLine>) => setCart(cart.map((line) => (line.key === key ? { ...line, ...change } : line)));
   const priceOf = (line: CartLine) => (line.option.priceOpen && line.price !== "" ? Math.round(Number(line.price) * 100) : line.option.priceMinor);
@@ -344,7 +360,7 @@ function Counter(props: { businessId: string; day: string; options: Option[]; it
           {cart.map((line) => (
             <div key={line.key} className="shop-line">
               <div className="shop-line-head">
-                <strong>{line.option.name}</strong>
+                <strong>{line.option.name}{props.options.some((other) => other.id !== line.option.id && other.name.trim().toLowerCase() === line.option.name.trim().toLowerCase()) ? <span className="muted"> · {kindLabel(line.option.kind)}</span> : null}</strong>
                 <span className="shop-line-total">{ksh(totalOf(line))}</span>
                 <button type="button" className="icon-button" aria-label={`Remove ${line.option.name}`} onClick={() => setCart(cart.filter((entry) => entry.key !== line.key))}>×</button>
               </div>

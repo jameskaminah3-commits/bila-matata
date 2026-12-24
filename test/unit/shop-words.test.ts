@@ -136,8 +136,13 @@ test("by the money, said any way; without how it was paid, the sale is still rea
     assert.equal(sale(text).lines[0].amountMinor > 0, true, text);
   }
   assert.deepEqual(sale("pork 2").lines, [{ optionId: "pork-r", quantity: 2 }]);
-  // Without a payment word, only what's in the book: never a quick sale, never a guess.
-  assert.equal(readShopMessage("sold 1200", pork), null);
+  // Without a payment word: what's in the book, or "sold 1200" (plainly money); never a guess.
+  assert.deepEqual((readShopMessage("sold 1200", pork) as any)?.lines, [{ name: "Sale", amountMinor: 120_000 }]);
+  assert.equal((readShopMessage("sold 1200", pork) as any)?.payment, null);
+  assert.equal(readShopMessage("sukuma 60", pork), null);
+  assert.deepEqual((readShopMessage("sold sukuma ya 60", pork) as any)?.lines, [{ name: "Sukuma", amountMinor: 6_000 }]);
+  assert.equal(readShopMessage("nimeuza nyama mbili", pork), null);
+  assert.equal(readShopMessage("sold 2", pork), null);
   assert.equal(readShopMessage("how much pork is left", pork), null);
   assert.equal(readShopMessage("pork", pork), null);
   // The answer to "how was it paid?".

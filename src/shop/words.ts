@@ -307,7 +307,8 @@ function readSale(text: string, catalog: Catalog, quick: boolean): Parsed | null
     }
     // Not in the book: a quick sale, only when it's plainly money ("sold 1200 cash", "sold sukuma 60 cash").
     const known = pair.name && (findItem(pair.name, catalog) || catalog.options.some((option) => norm(option.name).includes(norm(pair.name))));
-    if (known || pair.unitPrice !== null || payment === null) return null;
+    // Without a payment word, only plain money: "sold 1200", "sold sukuma ya 60"; never "nimeuza nyama mbili".
+    if (known || pair.unitPrice !== null || (payment === null && (!quick || (pair.name ? !pair.amount : pair.number < 10)))) return null;
     if (!quick && !pair.amount) return null;
     lines.push({ name: pair.name ? pair.name.charAt(0).toUpperCase() + pair.name.slice(1) : "Sale", amountMinor: minor(pair.number) });
     sum += minor(pair.number);

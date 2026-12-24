@@ -169,6 +169,7 @@ export type WhatsappState = {
   embedded_signup: { app_id: string; config_id: string; graph_version: string } | null;
   /** The number's wa.me link, once connected. */
   chat_link: string | null;
+  shared_line?: boolean;
   connection: null | {
     phone_number_id: string;
     waba_id: string | null;

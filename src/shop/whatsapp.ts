@@ -222,6 +222,8 @@ type Guide = {
   collect?: Array<{ saleId: string; reference: string | null; totalMinor: number }>;
   settles?: Settle[];
   cashMinor: number | null; tillMinor: number | null; askTill: boolean;
+  /** A morning count started after the day's first sale or delivery: the shelf now, the morning worked back (store.ts). */
+  late?: boolean;
 };
 export type GuideStep =
   | { kind: "ask"; prepared: Extract<Prepared, { ok: true }>; buttons?: Array<{ id: string; title: string }> }
@@ -273,9 +275,12 @@ function question(staff: ShopStaff, guide: Guide, catalog: Catalog): GuideStep {
   if (guide.queue.length) {
     const item = itemOf(catalog, guide.queue[0])!;
     const step = guide.total - guide.queue.length + 1;
+    const late = guide.late && step === 1 ? tr(staff,
+      "Sales are already in today's book, so count what's on the shelf now: I'll add back what's been sold since the morning.\n",
+      "Mauzo yameshaanza leo, kwa hivyo hesabu kilichopo sasa: nitaongeza kilichouzwa tangu asubuhi.\n") : "";
     return save(tr(staff,
-      `${title} (${step} of ${guide.total})\nHow much ${item.name} ${guide.flow === "opening" ? "do you have" : "is left"}, in ${item.unit}?\nSend a number, like 12 or 0.5. Send 0 if there's none.`,
-      `${title} (${step} kati ya ${guide.total})\n${item.name} ${guide.flow === "opening" ? "iko" : "imebaki"} ${item.unit} ngapi?\nTuma namba, kama 12 au 0.5. Tuma 0 kama hakuna.`));
+      `${title} (${step} of ${guide.total})\n${late}How much ${item.name} ${guide.flow === "opening" ? "do you have" : "is left"}, in ${item.unit}?\nSend a number, like 12 or 0.5. Send 0 if there's none.`,
+      `${title} (${step} kati ya ${guide.total})\n${late}${item.name} ${guide.flow === "opening" ? "iko" : "imebaki"} ${item.unit} ngapi?\nTuma namba, kama 12 au 0.5. Tuma 0 kama hakuna.`));
   }
   if (guide.collect?.length) {
     const order = guide.collect[0];
@@ -315,6 +320,7 @@ export async function startGuide(business: Business, staff: ShopStaff, parsed: E
     collect: parsed.flow === "close" ? view.sales.filter((sale) => sale.channel === "online" && sale.payment === "on_delivery" && !sale.voided).map((sale) => ({ saleId: sale.id, reference: sale.orderReference, totalMinor: sale.totalMinor })) : [],
     settles: [],
     cashMinor: parsed.flow === "close" ? parsed.cashMinor : 0, tillMinor: parsed.tillMinor,
+    late: parsed.flow === "opening" && !Object.keys(view.counts.opening).length && (view.sales.some((sale) => !sale.voided) || view.moves.length > 0),
     askTill: parsed.flow === "close" && parsed.tillMinor === null && view.sales.some((sale) => !sale.voided && sale.payment === "mpesa"),
   };
   return next(business, staff, guide, catalog);
@@ -368,6 +374,18 @@ export async function answerGuide(business: Business, staff: ShopStaff, payload:
   return { ...again, prepared: { ...again.prepared, summary: `${tr(staff, "Just the number, please, or NO to stop.", "Tuma namba tu, au HAPANA kusimamisha.")}\n\n${again.prepared.summary}` } };
 }
 
+/** The question waiting, asked again as it was, buttons and all. */
+export function guideAgain(staff: ShopStaff, payload: unknown, catalog: Catalog): GuideStep {
+  return (payload as { flow?: string }).flow === "pay" ? payQuestion(staff, payload as PayGuide, "") : question(staff, payload as Guide, catalog);
+}
+/** For the next reply, when another message ends a payment question: the sale it was for wasn't saved. */
+export function unpaidNote(staff: ShopStaff, payload: unknown): string | null {
+  const guide = payload as Partial<PayGuide>;
+  if (guide.flow !== "pay" || !guide.sale) return null;
+  const sale = guide.sale.split("\n")[0].replace(/^(Sale|Mauzo): /, "").replace(/\.$/, "");
+  return tr(staff, `Not saved, as no payment was chosen: ${sale}. Send it again with cash or mpesa if it was sold.`, `Haijahifadhiwa, kwa sababu malipo hayakuchaguliwa: ${sale}. Itume tena na cash au mpesa kama iliuzwa.`);
+}
+
 export const isGuide = (payload: unknown) => typeof payload === "object" && payload !== null && (payload as { action?: string }).action === "guide";
 export const guideQuestion = (summary: string) => summary;
 
@@ -403,17 +421,24 @@ async function saveShopChange(business: Business, payload: any, staff: ShopStaff
       const lines = (payload.lines as ParsedLine[]).map((line) => ({ optionId: line.optionId, name: line.name, quantity: line.quantity, amountMinor: line.amountMinor, unitPriceMinor: line.unitPriceMinor }));
       const sold = await recordSale(business.id, payload.day, { clientRef: `wa-${changeId}`, payment: payload.payment, mpesaCode: payload.mpesaCode ?? null, customer: payload.customer ?? null, lines }, staff.userId);
       if (!sold.ok) return notSaved(sold);
-      const theirs = mine(await getDay(business.id, payload.day));
+      const view = await getDay(business.id, payload.day);
+      const theirs = mine(view);
+      // Sold before the morning count: a reminder, so the day's sums have a start.
+      const uncounted = lines.some((line) => line.optionId) && !Object.keys(view.counts.opening).length;
       return { ok: true, message: tr(staff,
-        `Saved: ${ksh(sold.totalMinor)}. Your sales today: ${total(theirs)} ${sales(staff, theirs.length)}.`,
-        `Imehifadhiwa: ${ksh(sold.totalMinor)}. Mauzo yako ya leo: ${total(theirs)} ${sales(staff, theirs.length)}.`) };
+        `Saved: ${ksh(sold.totalMinor)}. Your sales today: ${total(theirs)} ${sales(staff, theirs.length)}.${uncounted ? "\nThe morning count isn't done yet: send MORNING when you can, and count what's on the shelf then. I'll add back what's been sold." : ""}`,
+        `Imehifadhiwa: ${ksh(sold.totalMinor)}. Mauzo yako ya leo: ${total(theirs)} ${sales(staff, theirs.length)}.${uncounted ? "\nHesabu ya asubuhi bado: tuma ASUBUHI ukipata nafasi, uhesabu kilichopo wakati huo. Nitaongeza kilichouzwa." : ""}`) };
     }
     case "counts": {
       const saved = await saveCounts(business.id, payload.day, "opening", payload.counts, staff.userId, manager);
       if (!saved.ok) return notSaved(saved);
       // Less than last night: the owner hears at once; an attendant counts blind, so isn't told.
       const gone = await checkOvernight(business, payload.day, staff.name);
-      const message = tr(staff, "Morning count saved. Now send each sale as it happens, like \"beef 2 cash\".", "Hesabu ya asubuhi imehifadhiwa. Sasa tuma kila mauzo yanapotokea, kama \"beef 2 cash\".");
+      const catalog = saved.addedBack.length ? await getCatalog(business.id) : null;
+      const back = catalog ? saved.addedBack.map((entry) => `${itemOf(catalog, entry.itemId)?.name} ${amount(entry.counted)} → ${amount(entry.opening)} ${itemOf(catalog, entry.itemId)?.unit}`).join(", ") : "";
+      const message = tr(staff,
+        `Morning count saved.${back ? ` Sales had started, so what's been sold since was added back: ${back} this morning.` : ""} Now send each sale as it happens, like "beef 2 cash".`,
+        `Hesabu ya asubuhi imehifadhiwa.${back ? ` Mauzo yalikuwa yameanza, kwa hivyo kilichouzwa kimeongezwa: ${back} asubuhi.` : ""} Sasa tuma kila mauzo yanapotokea, kama "beef 2 cash".`);
       return { ok: true, message: manager && gone ? `${message}\n\n${gone}` : message };
     }
     case "move": {
@@ -608,6 +633,12 @@ export async function shopReply(business: Business, staff: ShopStaff, text: stri
     return startGuide(business, staff, { kind: "guide", flow: row === "shop-morning" ? "opening" : "close", counts: [], cashMinor: null, tillMinor: null }, catalog);
   }
   if (row) return { kind: "text", text: await rowText(business, staff, row, catalog) };
+  // "Cash" or "M-Pesa" on its own reaches here only when no sale is waiting for it (a late or second tap).
+  if (readPayment(text) && !/\d/.test(text)) {
+    return { kind: "text", text: tr(staff,
+      `There's no sale waiting for a payment, so nothing was saved. Send the sale again, like "${example(catalog).replace(/ (cash|mpesa)$/, "")} cash".`,
+      `Hakuna mauzo yanayosubiri malipo, kwa hivyo hakuna kilichohifadhiwa. Tuma mauzo tena, kama "${example(catalog).replace(/ (cash|mpesa)$/, "")} cash".`) };
+  }
   const parsed = readShopMessage(text, catalog);
   if (!parsed) return null;
   if (parsed.kind === "guide") return startGuide(business, staff, parsed, catalog);

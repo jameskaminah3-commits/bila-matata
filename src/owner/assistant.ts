@@ -25,7 +25,7 @@ import { businessCapabilities } from "../capabilities/of-business.ts";
 import type { WhatsappContext } from "../channels/whatsapp/context.ts";
 import { splitMessage, toWhatsappText } from "../channels/whatsapp/format.ts";
 import { sendButtons, sendList, sendText } from "../channels/whatsapp/graph.ts";
-import { answerGuide, applyShopChange, isGuide, runShopTool, SHOP_INSTRUCTIONS, shopDeclarations, shopFor, shopReply, type GuideStep, type Lang, type ShopReply } from "../shop/whatsapp.ts";
+import { answerGuide, applyShopChange, guideAgain, isGuide, runShopTool, unpaidNote, SHOP_INSTRUCTIONS, shopDeclarations, shopFor, shopReply, type GuideStep, type Lang, type ShopReply } from "../shop/whatsapp.ts";
 import type { Catalog as ShopCatalog } from "../shop/store.ts";
 import { connectionFor, teamLineFor } from "../channels/whatsapp/numbers.ts";
 import { anyBusinessById } from "../businesses/registry.ts";
@@ -322,8 +322,11 @@ async function answerOwner(ctx: WhatsappContext, business: Business, staff: Staf
       await decide(business.id, change.id, "cancelled", "Cancelled by NO");
       return reply(ctx, business, staff, address, tr(staff, "Cancelled: nothing was changed.", "Imeachwa: hakuna kilichobadilika."));
     }
-    // A question still waiting for its number: asked again.
-    if (change.kind === "shop" && isGuide(change.payload)) return reply(ctx, business, staff, address, change.summary);
+    // A question still waiting for its answer (a number, how it was paid): asked again, with its buttons.
+    if (change.kind === "shop" && isGuide(change.payload)) {
+      const shop = await shopFor(business, staff);
+      return shop ? sendShop(ctx, business, staff, address, guideAgain(staff, change.payload, shop)) : reply(ctx, business, staff, address, change.summary);
+    }
     // The shop book's entries: an attendant saves their own (src/shop/whatsapp.ts checks what each needs).
     if (change.kind === "shop") {
       const result = await applyShopChange(business, change.payload, staff, change.id).catch((error) => {
@@ -347,46 +350,78 @@ async function answerOwner(ctx: WhatsappContext, business: Business, staff: Staf
 
   // The shop book, where it's on: the menu, its read-outs and the counter's short messages, without the model.
   const shop = await shopFor(business, staff);
+  let note: string | null = null;
   if (shop) {
-    // Answering one of the morning count's or the close's questions.
+    // Answering one of the morning count's or the close's questions, or how a sale was paid.
     const waiting = await pendingChange(business.id, staff.userId);
     if (waiting?.kind === "shop" && isGuide(waiting.payload)) {
       const step = await answerGuide(business, staff, waiting.payload, text, shop);
+      if (step?.kind === "apply") return applyAnswered(ctx, business, staff, address, waiting.id, step.prepared);
       if (step) return sendShop(ctx, business, staff, address, step);
       await decide(business.id, waiting.id, "cancelled", "Another message came instead");
+      // A sale left waiting for its payment isn't saved: said, so it isn't thought to be.
+      note = unpaidNote(staff, waiting.payload);
+    } else {
+      // Or one whose question ran out of time since they last wrote: said once.
+      note = await expiredUnpaid(business.id, staff);
     }
     const answered = await shopReply(business, staff, text, shop);
-    if (answered) return sendShop(ctx, business, staff, address, answered);
+    if (answered) return sendShop(ctx, business, staff, address, answered, note);
   }
 
   const answer = await runAssistant(ctx, business, staff, shop);
-  if (answer.summary) return replyConfirm(ctx, business, staff, address, answer.text, answer.summary);
-  return reply(ctx, business, staff, address, answer.text);
+  const lead = [note, answer.text].filter(Boolean).join("\n\n");
+  if (answer.summary) return replyConfirm(ctx, business, staff, address, lead, answer.summary);
+  return reply(ctx, business, staff, address, lead);
 }
 
-/** The shop book's answer, sent the WhatsApp way: a list, buttons, a question, or text. */
-async function sendShop(ctx: WhatsappContext, business: Business, staff: Staff, address: string, answer: ShopReply | GuideStep): Promise<void> {
+/** A sale whose payment question expired unanswered (in the last day), told once: what wasn't saved. */
+async function expiredUnpaid(businessId: string, staff: Staff): Promise<string | null> {
+  const payload = await inBusiness(async (_db, client) => (await client.query<{ payload: unknown }>(
+    `update owner_changes set result = 'Expired unanswered: they were told' where id = (
+       select id from owner_changes where business_id = $1 and user_id = $2 and kind = 'shop' and status = 'expired'
+         and result is null and payload->>'flow' = 'pay' and decided_at > now() - interval '1 day'
+       order by created_at desc limit 1) returning payload`, [businessId, staff.userId])).rows[0]?.payload ?? null, businessId);
+  return payload ? unpaidNote(staff, payload) : null;
+}
+
+/**
+ * The tap that answered how a sale was paid is its confirmation: saved now,
+ * keyed to the question it answered, so a second tap (or WhatsApp sending it
+ * twice) saves it once.
+ */
+async function applyAnswered(ctx: WhatsappContext, business: Business, staff: Staff, address: string, changeId: string, prepared: Prepared): Promise<void> {
+  if (!prepared.ok) {
+    await decide(business.id, changeId, "failed", prepared.message);
+    return reply(ctx, business, staff, address, prepared.message);
+  }
+  const result = await applyShopChange(business, prepared.payload, staff, changeId).catch((error) => {
+    console.error(`[owner] ${business.id}: saving a shop book entry failed:`, error);
+    return { ok: false, message: "Something went wrong, so nothing was saved. Please try again, or use the dashboard." };
+  });
+  await decide(business.id, changeId, result.ok ? "applied" : "failed", result.message);
+  return reply(ctx, business, staff, address, result.message);
+}
+
+/** The shop book's answer, sent the WhatsApp way: a list, buttons, a question, or text; note (if any) goes first. */
+async function sendShop(ctx: WhatsappContext, business: Business, staff: Staff, address: string, answer: ShopReply | GuideStep, note: string | null = null): Promise<void> {
+  const first = (text: string) => (note ? `${note}\n\n${text}` : text);
   switch (answer.kind) {
-    case "menu": return replyList(ctx, business, staff, address, answer.body, answer.button, answer.rows);
-    case "text": return reply(ctx, business, staff, address, answer.text);
+    case "menu": return replyList(ctx, business, staff, address, first(answer.body), answer.button, answer.rows);
+    case "text": return reply(ctx, business, staff, address, first(answer.text));
     case "ask":
       await savePending(business.id, staff.userId, answer.prepared);
-      return answer.buttons ? replyButtons(ctx, business, staff, address, answer.prepared.summary, answer.buttons) : reply(ctx, business, staff, address, answer.prepared.summary);
+      return answer.buttons ? replyButtons(ctx, business, staff, address, first(answer.prepared.summary), answer.buttons) : reply(ctx, business, staff, address, first(answer.prepared.summary));
     case "prepared":
     case "done":
-      if (!answer.prepared.ok) return reply(ctx, business, staff, address, answer.prepared.message);
+      if (!answer.prepared.ok) return reply(ctx, business, staff, address, first(answer.prepared.message));
       await savePending(business.id, staff.userId, answer.prepared);
-      return replyConfirm(ctx, business, staff, address, "", answer.prepared.summary);
+      return replyConfirm(ctx, business, staff, address, note ?? "", answer.prepared.summary);
     case "apply": {
-      // The tap that answered (Cash, M-Pesa) was the confirmation: saved now, and logged like a YES.
-      if (!answer.prepared.ok) return reply(ctx, business, staff, address, answer.prepared.message);
+      // Answered outside a waiting question (not expected): saved under its own record, as a YES would be.
+      if (!answer.prepared.ok) return reply(ctx, business, staff, address, first(answer.prepared.message));
       const id = await savePending(business.id, staff.userId, answer.prepared);
-      const result = await applyShopChange(business, answer.prepared.payload, staff, id).catch((error) => {
-        console.error(`[owner] ${business.id}: saving a shop book entry failed:`, error);
-        return { ok: false, message: "Something went wrong, so nothing was saved. Please try again, or use the dashboard." };
-      });
-      await decide(business.id, id, result.ok ? "applied" : "failed", result.message);
-      return reply(ctx, business, staff, address, result.message);
+      return applyAnswered(ctx, business, staff, address, id, answer.prepared);
     }
   }
 }

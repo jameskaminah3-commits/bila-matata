@@ -275,7 +275,18 @@ async function writableDay(client: pg.PoolClient, businessId: string, day: strin
 
 // ── Counts ──
 
-export async function saveCounts(businessId: string, day: string, kind: "opening" | "closing", counts: Array<{ itemId: string; quantity: number }>, userId: string, manager: boolean): Promise<{ ok: true } | Problem> {
+/** A morning count taken after the day began: what was on the shelf then, and the morning it means. */
+export type AddedBack = { itemId: string; counted: number; opening: number };
+
+/**
+ * Saves the morning or closing count. A first morning count for an item
+ * that already has sales, deliveries or waste today was taken late (a
+ * customer came first): it's the shelf now, so the morning is worked back
+ * from it (counted + what left − what came in since), and addedBack says
+ * so. A count already there and changed (a manager's correction) is the
+ * morning as given.
+ */
+export async function saveCounts(businessId: string, day: string, kind: "opening" | "closing", counts: Array<{ itemId: string; quantity: number }>, userId: string, manager: boolean): Promise<{ ok: true; addedBack: AddedBack[] } | Problem> {
   return inBusiness(async (_db, client) => {
     const row = await writableDay(client, businessId, day);
     if ("ok" in row) return row;
@@ -289,14 +300,36 @@ export async function saveCounts(businessId: string, day: string, kind: "opening
       );
       if (rows[0]) return problem(403, "opening_locked", "Sales have started today, so the morning count can only be changed by a manager.");
     }
+    const addedBack: AddedBack[] = [];
+    const since = new Map<string, number>();
+    if (kind === "opening") {
+      const ids = counts.map((count) => count.itemId);
+      const { rows: had } = await client.query<{ stock_item_id: string }>("select stock_item_id from shop_counts where business_id = $1 and day_id = $2 and kind = 'opening' and stock_item_id = any($3::uuid[])", [businessId, row.id, ids]);
+      const fresh = ids.filter((id) => !had.some((count) => count.stock_item_id === id));
+      if (fresh.length) {
+        // What left the shelf, less what came in, since the day began: sales (not cancelled), waste, own use, deliveries.
+        const { rows: moved } = await client.query<{ item: string; out: string }>(
+          `select item, sum(out) as out from (
+             select l.stock_item_id as item, l.stock_used as out from shop_sale_lines l join shop_sales s on s.id = l.sale_id
+             where s.business_id = $1 and s.day_id = $2 and s.voided_at is null and l.stock_item_id = any($3::uuid[])
+             union all
+             select stock_item_id, case when kind = 'received' then -quantity else quantity end from shop_moves
+             where business_id = $1 and day_id = $2 and stock_item_id = any($3::uuid[])
+           ) m group by item`, [businessId, row.id, fresh]);
+        for (const entry of moved) if (Number(entry.out) !== 0) since.set(entry.item, Number(entry.out));
+      }
+    }
     for (const count of counts) {
+      const out = since.get(count.itemId);
+      const quantity = out === undefined ? qty(count.quantity) : Math.max(0, qty(count.quantity + out));
+      if (out !== undefined) addedBack.push({ itemId: count.itemId, counted: qty(count.quantity), opening: quantity });
       await client.query(
         `insert into shop_counts (business_id, day_id, stock_item_id, kind, quantity, counted_by) values ($1, $2, $3, $4, $5, $6)
          on conflict (day_id, stock_item_id, kind) do update set quantity = excluded.quantity, counted_by = excluded.counted_by, counted_at = now()`,
-        [businessId, row.id, count.itemId, kind, qty(count.quantity), userId],
+        [businessId, row.id, count.itemId, kind, quantity, userId],
       );
     }
-    return { ok: true as const };
+    return { ok: true as const, addedBack };
   }, businessId);
 }
 

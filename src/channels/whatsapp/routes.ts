@@ -28,7 +28,7 @@ import { putSecret } from "../../businesses/secrets.ts";
 import { whatsappLink } from "../../gateway/routes.ts";
 import { accountNumbers, checkNumber, exchangeCode, fetchMedia, registerNumber, subscribeApp } from "./graph.ts";
 import { acceptDelivery, scheduleAnswer } from "./inbound.ts";
-import { connectionFor, disconnect, getNumber, PIN_SECRET, saveConnection } from "./numbers.ts";
+import { connectionFor, disconnect, getNumber, hasSharedLine, PIN_SECRET, saveConnection } from "./numbers.ts";
 import { requestDelivery } from "./runtime.ts";
 import { validSignature, verificationChallenge } from "./webhook.ts";
 import { signal } from "../../platform/platform-state.ts";
@@ -85,6 +85,8 @@ export function registerWhatsappRoutes(app: Express, config: PlatformConfig, ctx
       embedded_signup: signup ? { app_id: signup.appId, config_id: signup.configId, graph_version: ctx!.whatsapp.graphVersion } : null,
       // The number's click-to-chat link, for the business's website, social pages and printed material.
       chat_link: number?.status === "active" ? whatsappLink(number.displayPhoneNumber) : null,
+      // No number of its own yet, but its team uses Bila Matata's (numbers.ts): said here, so the owner knows.
+      shared_line: !number && (await hasSharedLine(businessId)),
       connection: number
         ? {
             phone_number_id: number.phoneNumberId,

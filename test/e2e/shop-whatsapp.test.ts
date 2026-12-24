@@ -199,3 +199,41 @@ test("sold by the money: worked out in kg at the set price, and one tap on how i
   const sales = (await shop(`/days/${day}`, undefined, tokens.owner, "GET")).body.sales.filter((sale: any) => !sale.voided && sale.totalMinor <= 30_000 && sale.channel !== "online");
   assert.deepEqual(sales.map((sale: any) => [sale.totalMinor, sale.payment]).sort(), [[10_000, "cash"], [20_000, "mpesa"], [30_000, "credit"]]);
 });
+
+test("at a busy counter: a second tap saves once, a stray tap or a new sale says what wasn't saved, YES asks again with its buttons", async () => {
+  const day = (await shop("", undefined, tokens.owner, "GET")).body.today as string;
+  const count = async (totalMinor: number) => (await shop(`/days/${day}`, undefined, tokens.owner, "GET")).body.sales.filter((sale: any) => !sale.voided && sale.totalMinor === totalMinor).length;
+  // "sold 1200" without how it was paid: asked, like any sale.
+  assert.match(await whatsapp(ATTENDANT, "sold 1200"), /Sale: KSh 1,200\.\nTotal KSh 1,200\.\nHow was it paid\?/);
+  // YES isn't an answer here: the question comes back, with its buttons.
+  assert.match(await whatsapp(ATTENDANT, "YES"), /How was it paid\?/);
+  assert.deepEqual(last(ATTENDANT).buttons, ["Cash", "M-Pesa", "Cancel"]);
+  // Two taps at once (a slow network, or WhatsApp sending it twice): one sale.
+  const before = sent(ATTENDANT).length;
+  await Promise.all([1, 2].map(async (n) => {
+    const payload = { object: "whatsapp_business_account", entry: [{ id: "900800700555", changes: [{ field: "messages", value: {
+      messaging_product: "whatsapp", metadata: { display_phone_number: "254700500555", phone_number_id: NUMBER_ID },
+      contacts: [{ profile: { name: "Juma" }, wa_id: ATTENDANT }],
+      messages: [{ from: ATTENDANT, id: `wamid.tap-${n}-${randomBytes(4).toString("hex")}`, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: "M-Pesa" } }],
+    } }] }] };
+    const raw = JSON.stringify(payload);
+    await fetch(`${BASE}/v1/whatsapp/webhook`, { method: "POST", headers: { "content-type": "application/json", "x-hub-signature-256": `sha256=${createHmac("sha256", APP_SECRET).update(raw).digest("hex")}` }, body: raw });
+  }));
+  await eventually(() => sent(ATTENDANT).length >= before + 2, "both taps answered");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(await count(120_000), 1, "one sale for two taps");
+  // A tap with nothing waiting: said plainly, nothing saved, no AI.
+  assert.match(await whatsapp(ATTENDANT, "Cash"), /There's no sale waiting for a payment, so nothing was saved/);
+  // A new sale before the last one's payment: the last one is said to be unsaved.
+  await whatsapp(ATTENDANT, "goat ya 170");
+  const next = await whatsapp(ATTENDANT, "beef ya 150 cash");
+  assert.match(next, /^Not saved, as no payment was chosen: Goat 0\.2 kg × KSh 850 = KSh 170\. Send it again with cash or mpesa if it was sold\./);
+  assert.match(next, /Sale: Beef 0\.2 kg × KSh 750 = KSh 150/);
+  await whatsapp(ATTENDANT, "NO");
+  assert.equal(await count(17_000), 0);
+  // Left unanswered until the question runs out: said the next time they write, once.
+  await whatsapp(ATTENDANT, "goat ya 255");
+  await platform.db.query("update owner_changes set expires_at = now() - interval '1 minute' where status = 'pending' and payload->>'flow' = 'pay'");
+  assert.match(await whatsapp(ATTENDANT, "today"), /^Not saved, as no payment was chosen: Goat 0\.3 kg × KSh 850 = KSh 255\./);
+  assert.doesNotMatch(await whatsapp(ATTENDANT, "today"), /Not saved/);
+});

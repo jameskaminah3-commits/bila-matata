@@ -72,7 +72,6 @@ before(async () => {
   for (const [kind, price] of [["retail", 550], ["wholesale", 400], ["cooked", 650]] as const) {
     assert.equal((await tetrak("POST", "/shop/options", { name: "Pork", kind, unit: "kg", price, stock_item_id: pork })).status, 201);
   }
-  assert.equal((await tetrak("PUT", `/shop/days/${(await tetrak("GET", "/shop")).body.today}/counts`, { kind: "opening", counts: [{ item_id: pork, quantity: 20 }] }, tokens.otieno)).status, 200);
 });
 
 after(async () => {
@@ -101,9 +100,17 @@ test("the attendant links on Bila Matata's number, and keeps the butchery's book
   const asked = await whatsapp(ATTENDANT, "100ksh cooked pork");
   assert.match(asked, /^\*Tetrak Butchery\*\nSale: Pork \(cooked\) 0\.154 kg × KSh 650 = KSh 100\./);
   assert.deepEqual(last(ATTENDANT).buttons, ["Cash", "M-Pesa", "Cancel"]);
-  assert.match(await whatsapp(ATTENDANT, "Cash"), /^\*Tetrak Butchery\*\nSaved: KSh 100\./);
+  // A customer came before the morning count: saved, with a reminder to count.
+  const saved = await whatsapp(ATTENDANT, "Cash");
+  assert.match(saved, /^\*Tetrak Butchery\*\nSaved: KSh 100\./);
+  assert.match(saved, /The morning count isn't done yet: send MORNING when you can, and count what's on the shelf then\. I'll add back what's been sold\./);
   assert.match(await whatsapp(ATTENDANT, "pork wholesale 10 cash"), /Pork \(wholesale\) 10 kg × KSh 400 = KSh 4,000/);
   assert.match(await whatsapp(ATTENDANT, "YES"), /Saved: KSh 4,000\./);
+  // The late count is the shelf now: the morning is worked back (9.846 + 0.154 + 10 = 20).
+  assert.match(await whatsapp(ATTENDANT, "MORNING"), /Sales are already in today's book, so count what's on the shelf now: I'll add back what's been sold since the morning\.\nHow much Pork do you have, in kg\?/);
+  assert.match(await whatsapp(ATTENDANT, "9.846"), /Morning count, .*: Pork 9\.846 kg\./);
+  assert.match(await whatsapp(ATTENDANT, "YES"), /Morning count saved\. Sales had started, so what's been sold since was added back: Pork 9\.846 → 20 kg this morning\./);
+  assert.equal((await tetrak("GET", "/shop")).body.day.counts.opening[(await tetrak("GET", "/shop")).body.items[0].id], 20);
   // In the butchery's book, and nowhere in the studio's: no chat, no team messages.
   const day = (await tetrak("GET", "/shop")).body.day;
   assert.deepEqual(day.sales.map((sale: any) => sale.totalMinor).sort(), [10_000, 400_000]);
