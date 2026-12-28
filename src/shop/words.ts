@@ -83,6 +83,8 @@ export function normalize(text: string): string {
   let out = text
     .toLowerCase()
     .replace(/[\u2018\u2019]/g, "'")
+    // Copied from an example with its quotes: "received pork 30".
+    .replace(/["\u201c\u201d]/g, " ")
     .replace(/(\d),(\d{3})\b/g, "$1$2")
     .replace(/(\d),(\d{3})\b/g, "$1$2")
     .replace(/\blipa na m-?\s?pesa\b/g, "mpesa")

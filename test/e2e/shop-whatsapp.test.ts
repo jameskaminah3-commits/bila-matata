@@ -243,6 +243,12 @@ test("stock through the day: deliveries in any words, \"stock\" after the mornin
   const view = async () => (await shop(`/days/${day}`, undefined, tokens.owner, "GET")).body;
   const received = async () => (await view()).moves.filter((move: any) => move.kind === "received").length;
   await whatsapp(OWNER, "English");
+  // The menu's how-to: examples to copy, said so, and nothing saved.
+  const howTo = await whatsapp(OWNER, "Stock in or waste");
+  assert.match(howTo, /^How to record stock\. These are examples to copy: nothing is saved until you send one and tap YES\.\n• Stock that came in: "received beef 30"\n/);
+  assert.match(howTo, /• Several at once: "received beef 30 goat 10"/);
+  assert.match(await whatsapp(ATTENDANT, "Stock in or waste"), /^How to record stock\./);
+  assert.doesNotMatch(sent(ATTENDANT).at(-1)!.text, /left"|"stock"/, "the shelf figures are the managers'");
   const start = await received();
   // A delivery of several items, in the owner's own words: no AI, saved on YES.
   assert.match(await whatsapp(OWNER, "new stock beef 10 goat 5"), /Delivery in: Beef 10 kg, Goat 5 kg\./);

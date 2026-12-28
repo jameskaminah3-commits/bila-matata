@@ -782,6 +782,10 @@ function example(catalog: Catalog): string {
   return option ? `${option.name.toLowerCase()} 2 cash` : "sold 1200 cash";
 }
 
+// The menu's how-to replies show messages to copy: said so, so nobody takes them for entries.
+const EXAMPLES_EN = "These are examples to copy: nothing is saved until you send one and tap YES.";
+const EXAMPLES_SW = "Hii ni mifano ya kunakili: hakuna kinachohifadhiwa hadi utume mmoja na ubonyeze NDIO.";
+
 async function rowText(business: Business, staff: ShopStaff, id: string, catalog: Catalog): Promise<string> {
   const first = catalog.items.find((item) => item.active)?.name.toLowerCase() ?? "beef";
   const second = catalog.items.filter((item) => item.active)[1]?.name.toLowerCase() ?? "";
@@ -794,31 +798,43 @@ async function rowText(business: Business, staff: ShopStaff, id: string, catalog
     case "shop-sale": {
       const ways = catalog.options.filter((option) => option.active).slice(0, 8).map((option) => `${option.name} ${option.priceOpen ? tr(staff, "(price agreed)", "(bei ya maelewano)") : `${ksh(option.priceMinor)}/${option.unit}`}`);
       return tr(staff, [
-        "Send each sale as it happens:",
-        `• ${example(catalog)}`,
-        `• ${first} ya 500 mpesa SLK4H7XQ2P (by the money, with the M-Pesa code)`,
-        `• ksh 100 ${first} (by the money: Zaina works out the ${catalog.options.find((option) => option.active && option.stockItemId)?.unit ?? "kg"}, then tap Cash or M-Pesa)`,
-        `• ${first} 3 credit Hotel Baraka (who owes it)`,
-        "• sold 1200 cash (just the money)",
+        `Send each sale as it happens. ${EXAMPLES_EN}`,
+        `• "${example(catalog)}"`,
+        `• "${first} ya 500 mpesa SLK4H7XQ2P" (by the money, with the M-Pesa code)`,
+        `• "ksh 100 ${first}" (by the money: Zaina works out the ${catalog.options.find((option) => option.active && option.stockItemId)?.unit ?? "kg"}, then tap Cash or M-Pesa)`,
+        `• "${first} 3 credit Hotel Baraka" (who owes it)`,
+        `• "sold 1200 cash" (just the money)`,
         ways.length ? `On sale: ${ways.join(", ")}.` : "",
-        "Tap YES to save it.",
       ].filter(Boolean).join("\n"), [
-        "Tuma kila mauzo yanapotokea:",
-        `• ${example(catalog)}`,
-        `• ${first} ya 500 mpesa SLK4H7XQ2P (kwa pesa, na code ya M-Pesa)`,
-        `• ksh 100 ${first} (kwa pesa: Zaina anahesabu ${catalog.options.find((option) => option.active && option.stockItemId)?.unit ?? "kg"}, kisha bonyeza Taslimu au M-Pesa)`,
-        `• ${first} 3 deni Hotel Baraka (nani anadaiwa)`,
-        "• nimeuza 1200 cash (pesa tu)",
+        `Tuma kila mauzo yanapotokea. ${EXAMPLES_SW}`,
+        `• "${example(catalog)}"`,
+        `• "${first} ya 500 mpesa SLK4H7XQ2P" (kwa pesa, na code ya M-Pesa)`,
+        `• "ksh 100 ${first}" (kwa pesa: Zaina anahesabu ${catalog.options.find((option) => option.active && option.stockItemId)?.unit ?? "kg"}, kisha bonyeza Taslimu au M-Pesa)`,
+        `• "${first} 3 deni Hotel Baraka" (nani anadaiwa)`,
+        `• "nimeuza 1200 cash" (pesa tu)`,
         ways.length ? `Vinavyouzwa: ${ways.join(", ")}.` : "",
-        "Bonyeza NDIO kuhifadhi.",
       ].filter(Boolean).join("\n"));
     }
-    case "shop-stock": return tr(staff,
-      `Stock that came in: received ${first} 30 for 16500 cash (or owner, mpesa, credit)\nSeveral at once: received ${first} 30${second ? ` ${second} 10` : ""}\nSpoilt or trimmed off: waste ${first} 1.5${isManager(staff) ? `\nWhat should be on the shelf now: send STOCK\nCheck it: ${first} 12 left` : ""}`,
-      `Mzigo ulioingia: tumepokea ${first} 30 kwa 16500 cash (au owner, mpesa, deni)\nVingi pamoja: mzigo ${first} 30${second ? ` ${second} 10` : ""}\nIliyoharibika: imeharibika ${first} 1.5${isManager(staff) ? `\nKinachopaswa kuwa kwenye rafu: tuma STOKI\nKukagua: ${first} imebaki 12` : ""}`);
+    case "shop-stock": return tr(staff, [
+      `How to record stock. ${EXAMPLES_EN}`,
+      `• Stock that came in: "received ${first} 30"`,
+      `• With what it cost: "received ${first} 30 for 16500 cash" (or mpesa, owner, credit)`,
+      second ? `• Several at once: "received ${first} 30 ${second} 10"` : "",
+      `• Spoilt or trimmed off: "waste ${first} 1.5"`,
+      isManager(staff) ? `• What should be on the shelf now: "stock"` : "",
+      isManager(staff) ? `• Check the shelf against the book: "${first} 12 left"` : "",
+    ].filter(Boolean).join("\n"), [
+      `Jinsi ya kurekodi stoki. ${EXAMPLES_SW}`,
+      `• Mzigo ulioingia: "tumepokea ${first} 30"`,
+      `• Na gharama yake: "tumepokea ${first} 30 kwa 16500 cash" (au mpesa, owner, deni)`,
+      second ? `• Vingi pamoja: "mzigo ${first} 30 ${second} 10"` : "",
+      `• Iliyoharibika: "imeharibika ${first} 1.5"`,
+      isManager(staff) ? `• Kinachopaswa kuwa kwenye rafu: "stoki"` : "",
+      isManager(staff) ? `• Kukagua rafu na daftari: "${first} imebaki 12"` : "",
+    ].filter(Boolean).join("\n"));
     case "shop-money": return tr(staff,
-      "Money paid out: paid transport 300\nIt's taken from the drawer, unless you add \"mpesa\" or \"owner\": paid rent 15000 owner",
-      "Pesa iliyotoka: nimelipa transport 300\nInatoka kwenye droo, isipokuwa uongeze \"mpesa\" au \"owner\": nimelipa rent 15000 owner");
+      `How to record money paid out. ${EXAMPLES_EN}\n• "paid transport 300" (taken from the drawer)\n• "paid rent 15000 owner" (paid by the owner; or mpesa)`,
+      `Jinsi ya kurekodi pesa iliyotoka. ${EXAMPLES_SW}\n• "nimelipa transport 300" (inatoka kwenye droo)\n• "nimelipa rent 15000 owner" (imelipwa na mwenye duka; au mpesa)`);
     case "shop-cancel": return tr(staff,
       "Send: cancel last, and why. Like: cancel last wrong cut\nThe owner is told.",
       "Tuma: futa ya mwisho, na sababu. Kama: futa ya mwisho nimekosea bei\nMwenye duka ataambiwa.");
