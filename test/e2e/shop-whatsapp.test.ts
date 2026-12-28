@@ -237,3 +237,51 @@ test("at a busy counter: a second tap saves once, a stray tap or a new sale says
   assert.match(await whatsapp(ATTENDANT, "today"), /^Not saved, as no payment was chosen: Goat 0\.3 kg × KSh 850 = KSh 255\./);
   assert.doesNotMatch(await whatsapp(ATTENDANT, "today"), /Not saved/);
 });
+
+test("stock through the day: deliveries in any words, \"stock\" after the morning asks which, the shelf checked, two YES taps save once", async () => {
+  const day = (await shop("", undefined, tokens.owner, "GET")).body.today as string;
+  const view = async () => (await shop(`/days/${day}`, undefined, tokens.owner, "GET")).body;
+  const received = async () => (await view()).moves.filter((move: any) => move.kind === "received").length;
+  await whatsapp(OWNER, "English");
+  const start = await received();
+  // A delivery of several items, in the owner's own words: no AI, saved on YES.
+  assert.match(await whatsapp(OWNER, "new stock beef 10 goat 5"), /Delivery in: Beef 10 kg, Goat 5 kg\./);
+  assert.match(await whatsapp(OWNER, "YES"), /^Saved\./);
+  assert.match(await whatsapp(OWNER, "goat received 2kg"), /Delivery in: Goat 2 kg\./);
+  assert.match(await whatsapp(OWNER, "YES"), /^Saved\./);
+  assert.equal(await received(), start + 3);
+  // "stock beef 20" with the morning count in: never a second morning count by mistake; asked which it is.
+  const opening = (await view()).counts.opening[ids.Beef];
+  assert.match(await whatsapp(OWNER, "stock beef 20"), /Beef 20 kg\.\nThis morning's count is already in\. Is this stock that came in, or what's on the shelf now\?\nTo correct this morning's count instead, send: morning beef 20/);
+  assert.deepEqual(last(OWNER).buttons, ["Came in", "On the shelf now", "Cancel"]);
+  // On the shelf now: checked against the book; nothing saved, and the question closes.
+  assert.match(await whatsapp(OWNER, "On the shelf now"), /^Beef: 20 kg (on the shelf, [\d.]+ kg (more|less) than the book's [\d.]+|, just as the book expects)[^\n]*\nNothing was saved\./);
+  assert.match(await whatsapp(OWNER, "YES"), /There's nothing waiting/);
+  assert.equal((await view()).counts.opening[ids.Beef], opening, "the morning count is as it was");
+  // Came in: a delivery, with YES; two taps at once save it once.
+  await whatsapp(OWNER, "stock goat 3");
+  assert.match(await whatsapp(OWNER, "Came in"), /Delivery in: Goat 3 kg\./);
+  const before = sent(OWNER).length;
+  await Promise.all([1, 2].map(async (n) => {
+    const payload = { object: "whatsapp_business_account", entry: [{ id: "900800700555", changes: [{ field: "messages", value: {
+      messaging_product: "whatsapp", metadata: { display_phone_number: "254700500555", phone_number_id: NUMBER_ID },
+      contacts: [{ profile: { name: "Owner" }, wa_id: OWNER }],
+      messages: [{ from: OWNER, id: `wamid.yes-${n}-${randomBytes(4).toString("hex")}`, timestamp: String(Math.floor(Date.now() / 1000)), type: "text", text: { body: "YES" } }],
+    } }] }] };
+    const raw = JSON.stringify(payload);
+    await fetch(`${BASE}/v1/whatsapp/webhook`, { method: "POST", headers: { "content-type": "application/json", "x-hub-signature-256": `sha256=${createHmac("sha256", APP_SECRET).update(raw).digest("hex")}` }, body: raw });
+  }));
+  await eventually(() => sent(OWNER).length >= before + 2, "both taps answered");
+  await new Promise((resolve) => setTimeout(resolve, 300));
+  assert.equal(await received(), start + 4, "one delivery for two taps");
+  // Correcting the morning count is said plainly, with what it was.
+  assert.match(await whatsapp(OWNER, "morning beef 40"), /^Correct this morning's count, .*: Beef [\d.]+ → 40 kg\.\nThis replaces what was counted this morning\./);
+  assert.match(await whatsapp(OWNER, "NO"), /Cancelled: nothing was changed/);
+  // What should be on the shelf: the owner sees it, the attendant counts blind.
+  assert.match(await whatsapp(OWNER, "stock iko aje"), /^Stock now, by the book \(what should be on the shelf\):\n• Beef [\d.]+ kg[^\n]*, 10 came in today\n• Goat [\d.]+ kg[^\n]*, 10 came in today/);
+  assert.match(await whatsapp(OWNER, "how much beef is left?"), /^Stock now, by the book/);
+  const blind = await whatsapp(ATTENDANT, "stock");
+  assert.match(blind, /^The stock figures are for the owner and managers\./);
+  assert.doesNotMatch(blind, /\d+ kg/);
+  assert.match(await whatsapp(ATTENDANT, "beef 5 left"), /^Nothing was saved: what's left is counted when you close\./);
+});

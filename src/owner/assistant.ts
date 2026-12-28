@@ -41,7 +41,7 @@ import { listPriceItems, priceText } from "../prices/price-list.ts";
 import { matchPriceItems } from "../prices/tool.ts";
 import { ROLE_RANK } from "../staff/auth.ts";
 import {
-  applyChange, CHANGE_MINUTES, decide, pendingChange, prepareClosedDays, prepareDeliveryArea, prepareNewItem, preparePrice, prepareRemoveWhatsOn, prepareStock, prepareWhatsOn, savePending, type Prepared,
+  applyChange, CHANGE_MINUTES, claimChange, decide, settleChange, pendingChange, prepareClosedDays, prepareDeliveryArea, prepareNewItem, preparePrice, prepareRemoveWhatsOn, prepareStock, prepareWhatsOn, savePending, type Prepared,
 } from "./changes.ts";
 import { refusedThinking, thinkingConfigFor } from "../engine/agent.ts";
 import { listWhatsOn, localDay, whenOf } from "../whats-on/whats-on.ts";
@@ -352,15 +352,17 @@ async function answerOwner(ctx: WhatsappContext, business: Business, staff: Staf
     // A question still waiting for its answer (a number, how it was paid): asked again, with its buttons.
     if (change.kind === "shop" && isGuide(change.payload)) {
       const shop = await shopFor(business, staff);
-      return shop ? sendShop(ctx, business, staff, address, guideAgain(staff, change.payload, shop)) : reply(ctx, business, staff, address, change.summary);
+      return shop ? sendShop(ctx, business, staff, address, guideAgain(staff, change.payload, shop, business)) : reply(ctx, business, staff, address, change.summary);
     }
     // The shop book's entries: an attendant saves their own (src/shop/whatsapp.ts checks what each needs).
     if (change.kind === "shop") {
+      // Two YES taps at once save it once: a delivery or money out has nothing else to tell them apart.
+      if (!(await claimChange(business.id, change.id))) return reply(ctx, business, staff, address, tr(staff, "Already saved: one tap is enough.", "Imeshahifadhiwa: kubonyeza mara moja kunatosha."));
       const result = await applyShopChange(business, change.payload, staff, change.id).catch((error) => {
         console.error(`[owner] ${business.id}: saving a shop book entry failed:`, error);
         return { ok: false, message: "Something went wrong, so nothing was saved. Please try again, or use the dashboard." };
       });
-      await decide(business.id, change.id, result.ok ? "applied" : "failed", result.message);
+      await settleChange(business.id, change.id, result.ok ? "applied" : "failed", result.message);
       return reply(ctx, business, staff, address, result.message);
     }
     if (ROLE_RANK[staff.role as keyof typeof ROLE_RANK] < ROLE_RANK.manager) {
@@ -384,6 +386,8 @@ async function answerOwner(ctx: WhatsappContext, business: Business, staff: Staf
     if (waiting?.kind === "shop" && isGuide(waiting.payload)) {
       const step = await answerGuide(business, staff, waiting.payload, text, shop);
       if (step?.kind === "apply") return applyAnswered(ctx, business, staff, address, waiting.id, step.prepared);
+      // Ended without anything to save (a shelf checked, a problem said): the question closes.
+      if (step?.kind === "done" && !step.prepared.ok) await decide(business.id, waiting.id, "cancelled", "Answered");
       if (step) return sendShop(ctx, business, staff, address, step);
       await decide(business.id, waiting.id, "cancelled", "Another message came instead");
       // A sale left waiting for its payment isn't saved: said, so it isn't thought to be.
@@ -422,11 +426,12 @@ async function applyAnswered(ctx: WhatsappContext, business: Business, staff: St
     await decide(business.id, changeId, "failed", prepared.message);
     return reply(ctx, business, staff, address, prepared.message);
   }
+  if (!(await claimChange(business.id, changeId))) return reply(ctx, business, staff, address, tr(staff, "Already saved: one tap is enough.", "Imeshahifadhiwa: kubonyeza mara moja kunatosha."));
   const result = await applyShopChange(business, prepared.payload, staff, changeId).catch((error) => {
     console.error(`[owner] ${business.id}: saving a shop book entry failed:`, error);
     return { ok: false, message: "Something went wrong, so nothing was saved. Please try again, or use the dashboard." };
   });
-  await decide(business.id, changeId, result.ok ? "applied" : "failed", result.message);
+  await settleChange(business.id, changeId, result.ok ? "applied" : "failed", result.message);
   return reply(ctx, business, staff, address, result.message);
 }
 

@@ -143,7 +143,7 @@ test("by the money, said any way; without how it was paid, the sale is still rea
   assert.deepEqual((readShopMessage("sold sukuma ya 60", pork) as any)?.lines, [{ name: "Sukuma", amountMinor: 6_000 }]);
   assert.equal(readShopMessage("nimeuza nyama mbili", pork), null);
   assert.equal(readShopMessage("sold 2", pork), null);
-  assert.equal(readShopMessage("how much pork is left", pork), null);
+  assert.deepEqual(readShopMessage("how much pork is left", pork), { kind: "stock" }, "answered from the book, not guessed");
   assert.equal(readShopMessage("pork", pork), null);
   // The answer to "how was it paid?".
   assert.deepEqual(readPayment("Cash"), { payment: "cash", mpesaCode: null, customer: null });
@@ -154,4 +154,26 @@ test("by the money, said any way; without how it was paid, the sale is still rea
   assert.deepEqual(readPayment("deni"), { payment: "credit", mpesaCode: null, customer: null });
   assert.equal(readPayment("yes"), null);
   assert.equal(readPayment("cash 200"), null);
+});
+
+test("stock as people say it: deliveries in any words, several at once, the count word, the shelf, questions", () => {
+  const delivery = (quantity: number, itemId = "beef") => ({ kind: "move", move: "received", itemId, quantity, costMinor: null, paidFrom: null });
+  for (const text of ["added beef 10kg", "add beef 10", "new stock beef 10kg", "restock beef 10", "beef received 10kg", "beef 10kg imefika", "beef 10 in", "nimeongeza beef 10", "mzigo beef 10kg", "stock in beef 10", "bought beef 10kg", "received 10kg beef"]) {
+    assert.deepEqual(read(text), delivery(10), text);
+  }
+  assert.deepEqual(read("delivery beef 10kg 6000"), { ...delivery(10), costMinor: 600_000, paidFrom: "owner" }, "the cost after the quantity");
+  assert.deepEqual(read("mzigo beef 30 goat 10"), { kind: "moves", move: "received", items: [{ itemId: "beef", quantity: 30 }, { itemId: "goat", quantity: 10 }], costMinor: null, paidFrom: null });
+  assert.deepEqual(read("waste beef 1 goat 0.5"), { kind: "moves", move: "waste", items: [{ itemId: "beef", quantity: 1 }, { itemId: "goat", quantity: 0.5 }], costMinor: null, paidFrom: null });
+  // "stock …" is the morning count only while there isn't one (src/shop/whatsapp.ts asks after it); "morning stock …" always is.
+  assert.deepEqual(read("stock beef 20 goat 8"), { kind: "counts", which: "opening", counts: [{ itemId: "beef", quantity: 20 }, { itemId: "goat", quantity: 8 }], loose: true });
+  assert.deepEqual(read("morning stock beef 20kg goat 8kg"), { kind: "counts", which: "opening", counts: [{ itemId: "beef", quantity: 20 }, { itemId: "goat", quantity: 8 }] });
+  assert.deepEqual(read("opening stock beef 20"), { kind: "counts", which: "opening", counts: [{ itemId: "beef", quantity: 20 }] });
+  assert.deepEqual(read("closing stock beef 5 goat 2"), { kind: "guide", flow: "close", counts: [{ itemId: "beef", quantity: 5 }, { itemId: "goat", quantity: 2 }], cashMinor: null, tillMinor: null });
+  for (const text of ["beef 5 left", "beef remaining 5kg", "beef imebaki 5", "left: beef 5"]) assert.deepEqual(read(text), { kind: "shelf", counts: [{ itemId: "beef", quantity: 5 }] }, text);
+  for (const text of ["stock iko aje", "check stock", "how much beef is left?", "beef imebaki ngapi", "what's left"]) assert.deepEqual(read(text), { kind: "stock" }, text);
+  assert.equal((read("stock") as any).loose, true);
+  // A sale is still a sale, and a word that doesn't make a delivery leaves it to the sale reader.
+  assert.deepEqual((read("beef 2 cash") as any).kind, "sale");
+  assert.notEqual((read("beef 2 cash in") as any)?.kind, "move", "paid: a sale, not a delivery");
+  assert.equal(read("received beef 10 beef 5"), null, "the same item twice: Zaina asks");
 });

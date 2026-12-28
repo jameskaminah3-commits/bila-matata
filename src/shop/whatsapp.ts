@@ -115,7 +115,9 @@ function saleText(staff: ShopStaff, lines: ParsedLine[], catalog: Catalog): { pa
   return { parts, total };
 }
 
-export async function prepareShop(business: Business, staff: ShopStaff, parsed: Exclude<Parsed, { kind: "guide" }>, catalog: Catalog, dayGiven?: string, settles: Settle[] = []): Promise<Prepared> {
+export type Entry = Exclude<Parsed, { kind: "guide" | "shelf" | "stock" }>;
+
+export async function prepareShop(business: Business, staff: ShopStaff, parsed: Entry, catalog: Catalog, dayGiven?: string, settles: Settle[] = []): Promise<Prepared> {
   const day = dayGiven ?? await dayFor(business, parsed.kind === "close");
   const kind = "shop" as const;
   switch (parsed.kind) {
@@ -135,6 +137,19 @@ export async function prepareShop(business: Business, staff: ShopStaff, parsed: 
     }
     case "counts": {
       const missing = catalog.items.filter((item) => item.active && !parsed.counts.some((count) => count.itemId === item.id)).map((item) => item.name);
+      // Counted already today: this replaces it, and says so ("Beef 30 → 20 kg").
+      const before = (await getDay(business.id, day)).counts.opening;
+      const changed = parsed.counts.filter((count) => before[count.itemId] !== undefined && before[count.itemId] !== count.quantity);
+      if (changed.length) {
+        const was = changed.map((count) => `${itemOf(catalog, count.itemId)?.name} ${amount(before[count.itemId])} → ${amount(count.quantity)} ${itemOf(catalog, count.itemId)?.unit}`).join(", ");
+        return {
+          ok: true, kind,
+          payload: { action: "counts", day, which: "opening", counts: parsed.counts },
+          summary: tr(staff,
+            `Correct this morning's count, ${label(day, staff)}: ${was}.\nThis replaces what was counted this morning. For stock that came in since, send NO, then: received ${itemOf(catalog, changed[0].itemId)?.name.toLowerCase()} ${amount(changed[0].quantity)}.`,
+            `Badilisha hesabu ya asubuhi, ${label(day, staff)}: ${was}.\nHii inachukua nafasi ya hesabu ya asubuhi. Kwa mzigo ulioingia baadaye, tuma HAPANA, kisha: tumepokea ${itemOf(catalog, changed[0].itemId)?.name.toLowerCase()} ${amount(changed[0].quantity)}.`),
+        };
+      }
       return {
         ok: true, kind,
         payload: { action: "counts", day, which: "opening", counts: parsed.counts },
@@ -167,6 +182,18 @@ export async function prepareShop(business: Business, staff: ShopStaff, parsed: 
         ok: true, kind,
         payload: { action: "move", day, move: parsed.move, itemId: parsed.itemId, quantity: parsed.quantity, costMinor: parsed.costMinor, paidFrom: parsed.paidFrom },
         summary: `${what}: ${item.name} ${amount(parsed.quantity)} ${item.unit}${parsed.costMinor ? `, ${tr(staff, "cost", "gharama")} ${ksh(parsed.costMinor)}${paid}` : ""}.`,
+      };
+    }
+    case "moves": {
+      const what = parsed.move === "received" ? tr(staff, "Delivery in", "Mzigo umeingia") : parsed.move === "waste" ? tr(staff, "Waste", "Iliyoharibika") : tr(staff, "Own use", "Matumizi ya ndani");
+      // One cost for several items can't be shared out fairly: each is sent with its own.
+      if (parsed.costMinor) return refuse("one_cost", tr(staff,
+        `What each cost goes on its own line: send them one at a time, like: received ${itemOf(catalog, parsed.items[0].itemId)?.name.toLowerCase()} ${amount(parsed.items[0].quantity)} for 16500 cash.`,
+        `Gharama ya kila moja iende peke yake: tuma moja moja, kama: tumepokea ${itemOf(catalog, parsed.items[0].itemId)?.name.toLowerCase()} ${amount(parsed.items[0].quantity)} kwa 16500 cash.`));
+      return {
+        ok: true, kind,
+        payload: { action: "moves", day, move: parsed.move, items: parsed.items },
+        summary: `${what}: ${countsText(catalog, parsed.items)}.`,
       };
     }
     case "expense": {
@@ -300,6 +327,95 @@ function question(staff: ShopStaff, guide: Guide, catalog: Catalog): GuideStep {
     [{ id: "guide-skip", title: tr(staff, "Skip", "Ruka") }]);
 }
 
+// ── Stock in the day: what came in, and what's on the shelf ───────────
+
+/** Whether this morning's count is in (for these items, or any). */
+async function countedToday(business: Business, counts: Array<{ itemId: string }> | null): Promise<boolean> {
+  const opening = (await getDay(business.id, localDay(business.timeZone))).counts.opening;
+  return counts ? counts.some((count) => opening[count.itemId] !== undefined) : Object.keys(opening).length > 0;
+}
+
+type WhatGuide = { action: "guide"; flow: "what"; day: string; counts: Array<{ itemId: string; quantity: number }> };
+const whatButtons = (staff: ShopStaff) => [{ id: "what-in", title: tr(staff, "Came in", "Mzigo umeingia") }, { id: "what-shelf", title: tr(staff, "On the shelf now", "Kilichopo sasa") }, { id: "change-no", title: tr(staff, "Cancel", "Hapana") }];
+const CAME_IN = /^(came in|mzigo umeingia|mzigo|delivery|received|in|imeingia|imefika|delivered|new stock|added)$/;
+const ON_SHELF = /^(on the shelf now|on the shelf|kilichopo sasa|kilichopo|iliyopo|shelf|now|sasa|left|imebaki)$/;
+
+/** "stock pork 20" after the morning count: stock that came in, or what's on the shelf now? Asked with buttons. */
+function whatQuestion(business: Business, staff: ShopStaff, counts: WhatGuide["counts"], catalog: Catalog, lead: string): GuideStep {
+  const guide: WhatGuide = { action: "guide", flow: "what", day: localDay(business.timeZone), counts };
+  const first = counts[0];
+  const name = itemOf(catalog, first.itemId)?.name.toLowerCase() ?? "";
+  const summary = `${lead ? `${lead}\n\n` : ""}${countsText(catalog, counts)}.\n${tr(staff,
+    "This morning's count is already in. Is this stock that came in, or what's on the shelf now?",
+    "Hesabu ya asubuhi imeshafanyika. Huu ni mzigo ulioingia, au ndicho kilichopo kwenye rafu sasa?")}${isManager(staff) ? `\n${tr(staff,
+    `To correct this morning's count instead, send: morning ${name} ${amount(first.quantity)}`,
+    `Kubadilisha hesabu ya asubuhi badala yake, tuma: asubuhi ${name} ${amount(first.quantity)}`)}` : ""}`;
+  return { kind: "ask", prepared: { ok: true, kind: "shop", payload: guide, summary }, buttons: whatButtons(staff) };
+}
+
+async function answerWhat(business: Business, staff: ShopStaff, guide: WhatGuide, text: string, catalog: Catalog): Promise<GuideStep | null> {
+  const said = normalize(text);
+  if (CAME_IN.test(said)) {
+    const entry: Entry = guide.counts.length > 1
+      ? { kind: "moves", move: "received", items: guide.counts, costMinor: null, paidFrom: null }
+      : { kind: "move", move: "received", itemId: guide.counts[0].itemId, quantity: guide.counts[0].quantity, costMinor: null, paidFrom: null };
+    return { kind: "done", prepared: await prepareShop(business, staff, entry, catalog, guide.day) };
+  }
+  if (ON_SHELF.test(said)) return { kind: "done", prepared: refuse("checked", await shelfText(business, staff, guide.counts, catalog)) };
+  // Something else they meant to send: the question ends, and it's read as usual.
+  if (readShopMessage(text, catalog) || MENU_WORDS.test(text) || keywordRow(text, staff)) return null;
+  return whatQuestion(business, staff, guide.counts, catalog, tr(staff, "Tap Came in or On the shelf now, or NO to stop.", "Bonyeza Mzigo umeingia au Kilichopo sasa, au HAPANA kusimamisha."));
+}
+
+/** What should be on the shelf now, by the book: for managers; an attendant counts blind. */
+export async function stockText(business: Business, staff: ShopStaff, catalog: Catalog): Promise<string> {
+  const first = catalog.items.find((item) => item.active)?.name.toLowerCase() ?? "beef";
+  if (!isManager(staff)) return tr(staff,
+    `The stock figures are for the owner and managers. You count it each morning (send MORNING) and when you close (send CLOSE).\nStock that came in: received ${first} 30`,
+    `Hesabu za stoki ni za mwenye duka na meneja. Wewe unahesabu kila asubuhi (tuma ASUBUHI) na wakati wa kufunga (tuma FUNGA).\nMzigo ulioingia: tumepokea ${first} 30`);
+  await freshen(business);
+  const view = await getDay(business.id, localDay(business.timeZone));
+  const items = view.reckoning.items;
+  if (!items.length) return tr(staff, "There's nothing in the shop book yet: add the shop's items first.", "Hakuna kitu kwenye daftari bado: ongeza bidhaa za duka kwanza.");
+  const known = items.filter((item) => item.onHand !== null);
+  const lines = known.map((item) => `• ${item.name} ${amount(item.onHand!)} ${item.unit}${item.low ? tr(staff, " (low)", " (chache)") : ""}${item.received ? tr(staff, `, ${amount(item.received)} came in today`, `, ${amount(item.received)} imeingia leo`) : ""}`);
+  const unknown = items.filter((item) => item.onHand === null).map((item) => item.name);
+  return [
+    tr(staff, "Stock now, by the book (what should be on the shelf):", "Stoki sasa, kwa daftari (kinachopaswa kuwa kwenye rafu):"),
+    ...lines,
+    unknown.length ? tr(staff, `No count yet for ${unknown.join(", ")}: send MORNING to count.`, `Bado haijahesabiwa: ${unknown.join(", ")}. Tuma ASUBUHI kuhesabu.`) : "",
+    view.closed ? tr(staff, "Today is closed.", "Leo imefungwa.") : tr(staff,
+      `To check the shelf, count it and send, like: ${first} 12 left`,
+      `Kukagua rafu, hesabu kisha tuma, kama: ${first} imebaki 12`),
+  ].filter(Boolean).join("\n");
+}
+
+/** "pork 5 left": checked against the book for a manager; nothing is saved. */
+async function shelfText(business: Business, staff: ShopStaff, counts: Array<{ itemId: string; quantity: number }>, catalog: Catalog): Promise<string> {
+  const first = itemOf(catalog, counts[0].itemId)?.name.toLowerCase() ?? "";
+  if (!isManager(staff)) return tr(staff,
+    `Nothing was saved: what's left is counted when you close. At closing time, send CLOSE.\nStock that came in: received ${first} ${amount(counts[0].quantity)}`,
+    `Hakuna kilichohifadhiwa: kilichobaki kinahesabiwa wakati wa kufunga. Wakati wa kufunga, tuma FUNGA.\nMzigo ulioingia: tumepokea ${first} ${amount(counts[0].quantity)}`);
+  await freshen(business);
+  const items = (await getDay(business.id, localDay(business.timeZone))).reckoning.items;
+  const lines = counts.map((count) => {
+    const item = items.find((entry) => entry.id === count.itemId);
+    const name = item?.name ?? itemOf(catalog, count.itemId)?.name ?? "";
+    const unit = item?.unit ?? itemOf(catalog, count.itemId)?.unit ?? "";
+    const shelf = `${amount(count.quantity)} ${unit}`;
+    if (!item || item.onHand === null) return tr(staff, `${name}: ${shelf} on the shelf. There's no count to check it against yet: send MORNING.`, `${name}: ${shelf} kwenye rafu. Hakuna hesabu ya kulinganisha bado: tuma ASUBUHI.`);
+    const diff = Math.round((count.quantity - item.onHand) * 1000) / 1000;
+    if (diff === 0) return tr(staff, `${name}: ${shelf}, just as the book expects.`, `${name}: ${shelf}, sawa na daftari.`);
+    if (diff > 0) return tr(staff,
+      `${name}: ${shelf} on the shelf, ${amount(diff)} ${unit} more than the book's ${amount(item.onHand)}. Stock that came in? Send: received ${name.toLowerCase()} ${amount(diff)}`,
+      `${name}: ${shelf} kwenye rafu, ${amount(diff)} ${unit} zaidi ya ${amount(item.onHand)} za daftari. Mzigo ulioingia? Tuma: tumepokea ${name.toLowerCase()} ${amount(diff)}`);
+    return tr(staff,
+      `${name}: ${shelf} on the shelf, ${amount(-diff)} ${unit} less than the book's ${amount(item.onHand)}. A sale, waste or own use not recorded yet?`,
+      `${name}: ${shelf} kwenye rafu, ${amount(-diff)} ${unit} pungufu ya ${amount(item.onHand)} za daftari. Mauzo, uharibifu au matumizi ambayo hayajarekodiwa?`);
+  });
+  return [...lines, tr(staff, "Nothing was saved. At closing, send CLOSE to count the day.", "Hakuna kilichohifadhiwa. Wakati wa kufunga, tuma FUNGA kuhesabu siku.")].join("\n");
+}
+
 /** Starts the morning count or the close: what's known is kept, the rest is asked. */
 export async function startGuide(business: Business, staff: ShopStaff, parsed: Extract<Parsed, { kind: "guide" }>, catalog: Catalog): Promise<GuideStep> {
   const items = catalog.items.filter((item) => item.active);
@@ -337,6 +453,7 @@ async function next(business: Business, staff: ShopStaff, guide: Guide, catalog:
 /** Their answer to the question waiting; null when the message is something else (a sale, the menu), which ends the questions. */
 export async function answerGuide(business: Business, staff: ShopStaff, payload: unknown, text: string, catalog: Catalog): Promise<GuideStep | null> {
   if ((payload as { flow?: string }).flow === "pay") return answerPay(business, staff, payload as PayGuide, text, catalog);
+  if ((payload as { flow?: string }).flow === "what") return answerWhat(business, staff, payload as WhatGuide, text, catalog);
   const guide = payload as Guide;
   const value = readNumber(text);
   if (guide.queue.length && value !== null) {
@@ -375,8 +492,10 @@ export async function answerGuide(business: Business, staff: ShopStaff, payload:
 }
 
 /** The question waiting, asked again as it was, buttons and all. */
-export function guideAgain(staff: ShopStaff, payload: unknown, catalog: Catalog): GuideStep {
-  return (payload as { flow?: string }).flow === "pay" ? payQuestion(staff, payload as PayGuide, "") : question(staff, payload as Guide, catalog);
+export function guideAgain(staff: ShopStaff, payload: unknown, catalog: Catalog, business?: Business): GuideStep {
+  const flow = (payload as { flow?: string }).flow;
+  if (flow === "what" && business) return whatQuestion(business, staff, (payload as WhatGuide).counts, catalog, "");
+  return flow === "pay" ? payQuestion(staff, payload as PayGuide, "") : question(staff, payload as Guide, catalog);
 }
 /** For the next reply, when another message ends a payment question: the sale it was for wasn't saved. */
 export function unpaidNote(staff: ShopStaff, payload: unknown): string | null {
@@ -444,6 +563,13 @@ async function saveShopChange(business: Business, payload: any, staff: ShopStaff
     case "move": {
       const added = await addMove(business.id, payload.day, { itemId: payload.itemId, kind: payload.move, quantity: payload.quantity, costMinor: payload.costMinor ?? null, paidFrom: payload.paidFrom ?? null, supplier: null, note: "From WhatsApp" }, staff.userId);
       return added.ok ? { ok: true, message: tr(staff, "Saved.", "Imehifadhiwa.") } : notSaved(added);
+    }
+    case "moves": {
+      for (const entry of payload.items as Array<{ itemId: string; quantity: number }>) {
+        const added = await addMove(business.id, payload.day, { itemId: entry.itemId, kind: payload.move, quantity: entry.quantity, costMinor: null, paidFrom: null, supplier: null, note: "From WhatsApp" }, staff.userId);
+        if (!added.ok) return notSaved(added);
+      }
+      return { ok: true, message: tr(staff, "Saved.", "Imehifadhiwa.") };
     }
     case "expense": {
       const added = await addExpense(business.id, payload.day, { category: payload.category, amountMinor: payload.amountMinor, paidFrom: payload.paidFrom, note: "From WhatsApp" }, staff.userId);
@@ -589,7 +715,7 @@ const WEEK_WORDS = /^(week|this week|wiki|wiki hii|profit|faida)$/;
 const KIND_SW: Record<string, string> = { retail: "rejareja", wholesale: "jumla", cooked: "iliyopikwa", service: "huduma" };
 
 // Words of a Swahili sentence, not the names of what's sold ("kuku 2 cash" is said in English too).
-const SWAHILI_MARKERS = /\b(asubuhi|funga|jioni|nusu|robo|leo|mauzo|menyu|duka|habari|nimeuza|nimelipa|deni|taslimu|hakuna|imeisha|matumizi|imeharibika|tumepokea|daftari|msaada)\b/;
+const SWAHILI_MARKERS = /\b(asubuhi|funga|jioni|nusu|robo|leo|mauzo|menyu|duka|habari|nimeuza|nimelipa|deni|taslimu|hakuna|imeisha|matumizi|imeharibika|tumepokea|daftari|msaada|mzigo|imebaki|kilichobaki|nimeongeza|tumeongeza|imefika|stoki)\b/;
 
 /** A row's title (as a tap sends it, in either language) or one of its words: its id. */
 function keywordRow(text: string, staff: ShopStaff): string | null {
@@ -641,6 +767,11 @@ export async function shopReply(business: Business, staff: ShopStaff, text: stri
   }
   const parsed = readShopMessage(text, catalog);
   if (!parsed) return null;
+  if (parsed.kind === "stock") return { kind: "text", text: await stockText(business, staff, catalog) };
+  if (parsed.kind === "shelf") return { kind: "text", text: await shelfText(business, staff, parsed.counts, catalog) };
+  // "stock" or "count" once the morning count is in: never a second morning count by mistake.
+  if (parsed.kind === "guide" && parsed.loose && (await countedToday(business, null))) return { kind: "text", text: await stockText(business, staff, catalog) };
+  if (parsed.kind === "counts" && parsed.loose && (await countedToday(business, parsed.counts))) return whatQuestion(business, staff, parsed.counts, catalog, "");
   if (parsed.kind === "guide") return startGuide(business, staff, parsed, catalog);
   if (parsed.kind === "sale" && parsed.payment === null) return askPayment(business, staff, parsed, catalog);
   return { kind: "prepared", prepared: await prepareShop(business, staff, parsed, catalog) };
@@ -653,6 +784,7 @@ function example(catalog: Catalog): string {
 
 async function rowText(business: Business, staff: ShopStaff, id: string, catalog: Catalog): Promise<string> {
   const first = catalog.items.find((item) => item.active)?.name.toLowerCase() ?? "beef";
+  const second = catalog.items.filter((item) => item.active)[1]?.name.toLowerCase() ?? "";
   switch (id) {
     case "shop-today": {
       const online = isManager(staff) ? await onlineText(business, staff) : "";
@@ -682,8 +814,8 @@ async function rowText(business: Business, staff: ShopStaff, id: string, catalog
       ].filter(Boolean).join("\n"));
     }
     case "shop-stock": return tr(staff,
-      `A delivery: received ${first} 30 for 16500 cash (or owner, mpesa, credit)\nSpoilt or trimmed off: waste ${first} 1.5`,
-      `Mzigo umeingia: tumepokea ${first} 30 kwa 16500 cash (au owner, mpesa, deni)\nIliyoharibika: imeharibika ${first} 1.5`);
+      `Stock that came in: received ${first} 30 for 16500 cash (or owner, mpesa, credit)\nSeveral at once: received ${first} 30${second ? ` ${second} 10` : ""}\nSpoilt or trimmed off: waste ${first} 1.5${isManager(staff) ? `\nWhat should be on the shelf now: send STOCK\nCheck it: ${first} 12 left` : ""}`,
+      `Mzigo ulioingia: tumepokea ${first} 30 kwa 16500 cash (au owner, mpesa, deni)\nVingi pamoja: mzigo ${first} 30${second ? ` ${second} 10` : ""}\nIliyoharibika: imeharibika ${first} 1.5${isManager(staff) ? `\nKinachopaswa kuwa kwenye rafu: tuma STOKI\nKukagua: ${first} imebaki 12` : ""}`);
     case "shop-money": return tr(staff,
       "Money paid out: paid transport 300\nIt's taken from the drawer, unless you add \"mpesa\" or \"owner\": paid rent 15000 owner",
       "Pesa iliyotoka: nimelipa transport 300\nInatoka kwenye droo, isipokuwa uongeze \"mpesa\" au \"owner\": nimelipa rent 15000 owner");
@@ -719,6 +851,8 @@ export const SHOP_INSTRUCTIONS = [
   "An attendant sees only their own sales: never tell them the cash or stock the book expects (they count blind). Profit and the week are for managers and the owner.",
   "Online orders come into the book by themselves once confirmed: never record one again as a sale. An order paid on delivery is marked cash or M-Pesa at the close (or under Shop book → Sell in the dashboard).",
   "Each morning count is checked against last night's (or what the book expected, if the day wasn't closed): anything less is \"gone overnight\", and the owner and managers are told at once. Never tell an attendant what last night's count was. The online menu's stock for an item linked in Set up follows the shelf, so Zaina stops offering it once it's gone.",
+  "Stock that came in (a delivery, new stock, restock, added, mzigo) is prepare_shop_stock with kind received, one call per item: never a count and never a sale. prepare_shop_count is only the morning count, before the first sale, or a manager correcting it when they say so. Once it's done, never use it for a delivery or for what's on the shelf now.",
+  "What's on the shelf now isn't saved: managers read it with shop_book today (\"Should be left\"), and tell them to send it like \"beef 12 left\" to check it against the book. What's left at the end of the day is the close.",
   "For the morning count or the close, tell them to send MORNING or CLOSE (ASUBUHI or FUNGA): I then ask one item at a time. Many write in Kiswahili or Sheng: answer in their language, in short simple words.",
 ].join("\n");
 

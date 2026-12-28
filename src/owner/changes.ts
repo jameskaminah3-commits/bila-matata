@@ -229,6 +229,18 @@ export async function decide(businessId: string, id: string, status: "applied" |
   await inBusiness((_db, client) => client.query("update owner_changes set status = $3, result = $4, decided_at = now() where business_id = $1 and id = $2 and status = 'pending'", [businessId, id, status, result.slice(0, 500)]), businessId);
 }
 
+/** Takes a confirmed change to save it, once: false when another tap (or WhatsApp sending YES twice) took it first. */
+export async function claimChange(businessId: string, id: string): Promise<boolean> {
+  return inBusiness(async (_db, client) => (await client.query(
+    "update owner_changes set status = 'applied', result = 'Saving', decided_at = now() where business_id = $1 and id = $2 and status = 'pending' returning id",
+    [businessId, id])).rowCount === 1, businessId);
+}
+
+/** How a claimed change ended. */
+export async function settleChange(businessId: string, id: string, status: "applied" | "failed", result: string): Promise<void> {
+  await inBusiness((_db, client) => client.query("update owner_changes set status = $3, result = $4, decided_at = now() where business_id = $1 and id = $2", [businessId, id, status, result.slice(0, 500)]), businessId);
+}
+
 /** Applies a confirmed change, if what it depends on is as it was; what to tell the person. */
 export async function applyChange(business: Business, change: PendingChange, userId: string): Promise<{ ok: boolean; message: string }> {
   const p = change.payload;

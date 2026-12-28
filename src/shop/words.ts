@@ -30,20 +30,36 @@ export type ParsedLine = { optionId?: string; name?: string; quantity?: number; 
 export type Parsed =
   // payment null: the sale was sent without it ("cooked pork 100"), so it's asked with one tap.
   | { kind: "sale"; lines: ParsedLine[]; payment: Payment | null; mpesaCode: string | null; customer: string | null }
-  | { kind: "counts"; which: "opening"; counts: Array<{ itemId: string; quantity: number }> }
+  /** loose: said with "stock" or "count", not "morning": once the morning count is in, it's asked what it is. */
+  | { kind: "counts"; which: "opening"; counts: Array<{ itemId: string; quantity: number }>; loose?: true }
   | { kind: "close"; counts: Array<{ itemId: string; quantity: number }>; cashMinor: number | null; tillMinor: number | null }
   | { kind: "move"; move: "received" | "waste" | "own_use"; itemId: string; quantity: number; costMinor: number | null; paidFrom: "cash" | "mpesa" | "owner" | "credit" | null }
+  /** Several items in one delivery ("mzigo beef 30 goat 10"), or waste of several. */
+  | { kind: "moves"; move: "received" | "waste" | "own_use"; items: Array<{ itemId: string; quantity: number }>; costMinor: number | null; paidFrom: "cash" | "mpesa" | "owner" | "credit" | null }
+  /** "pork 5 left": what's on the shelf now, checked against the book; nothing saved. */
+  | { kind: "shelf"; counts: Array<{ itemId: string; quantity: number }> }
+  /** "stock?", "how much pork is left": what the book says is on the shelf. */
+  | { kind: "stock" }
   | { kind: "expense"; category: string; amountMinor: number; paidFrom: "cash" | "mpesa" | "owner" }
   | { kind: "cancel_last"; reason: string }
-  | { kind: "guide"; flow: "opening" | "close"; counts: Array<{ itemId: string; quantity: number }>; cashMinor: number | null; tillMinor: number | null };
+  | { kind: "guide"; flow: "opening" | "close"; counts: Array<{ itemId: string; quantity: number }>; cashMinor: number | null; tillMinor: number | null; loose?: true };
 
 // "pesa" is money of any kind, so it isn't read as cash.
 const PAY: Array<[RegExp, Payment]> = [[/^(cash|kash|kesh|taslimu)$/, "cash"], [/^(mpesa|till)$/, "mpesa"], [/^(credit|deni|mkopo)$/, "credit"]];
 const payOf = (word: string): Payment | null => PAY.find(([pattern]) => pattern.test(word))?.[1] ?? null;
 const SALE_START = /^(sold|sale|sell|uza|nimeuza|umeuza|imeuzwa)\b\s*/;
-const OPENING_START = /^(morning|opening|open|asubuhi|hesabu ya asubuhi|morning count|opening count|stock|count)\b\s*:?\s*/;
+const OPENING_START = /^(hesabu ya asubuhi|stock ya asubuhi|stoki ya asubuhi|morning count|opening count|morning stock|opening stock|morning|opening|open|asubuhi)\b\s*:?\s*/;
+// "stock pork 20": the morning count while there isn't one; after it, asked (a delivery, or what's on the shelf now).
+const LOOSE_START = /^(stock|stoki|count|hesabu)\b\s*:?\s*/;
+const COUNT_WORD = /^(count|stock|stoki|hesabu)\b\s*:?\s*/;
 const CLOSE_START = /^(close|closing|evening|jioni|funga|kufunga|funga siku|close the day)\b\s*:?\s*/;
-const RECEIVED_START = /^(received|delivery|delivered|imeingia|tumepokea|nimepokea|in)\b\s*:?\s*/;
+const RECEIVED_START = /^(stock in|new stock|mzigo mpya|mzigo umefika|mzigo umeingia|mzigo|received|receive|delivery|delivered|restock|restocked|added|add|bought|imeingia|imefika|umefika|tumepokea|nimepokea|tumeongeza|nimeongeza|ongeza|tumenunua|nimenunua|in)\b\s*:?\s*/;
+// "pork received 10kg", "pork 10kg imefika", "beef 30 in": the delivery word after the item.
+const RECEIVED_AFTER = /\s(received|delivered|imeingia|imefika|umefika|added)\b|\s(in)$/;
+// "pork 5 left", "pork imebaki 5", "remaining: pork 5 beef 3".
+const SHELF_WORD = /\b(left|remaining|remains|imebaki|zimebaki|iliyobaki|kilichobaki|zilizobaki)\b/;
+const SHELF_WORDS = new RegExp(SHELF_WORD.source, "g");
+const STOCK_QUESTION = /^(stock|stoki|count|hesabu|check stock|stock check|stock left|stock now|stock balance|stock iko aje|stock ikoje|stoki iko aje|stock ngapi|how much stock|how much is left|what'?s left|what is left|kilichobaki|imebaki ngapi|zimebaki ngapi)( (is left|now|today|leo|sasa|iko aje))?$|^how much \w+( \w+)? (is )?left( now)?$|^\w+( \w+)? (ngapi imebaki|imebaki ngapi|zimebaki ngapi)$/;
 const WASTE_START = /^(waste|wasted|spoilt|spoiled|imeharibika|imeoza)\b\s*:?\s*/;
 const OWN_USE_START = /^(own use|staff meal|chakula)\b\s*:?\s*/;
 const EXPENSE_START = /^(paid out|paid|spent|expense|expenses|nimelipa|matumizi)\b\s*:?\s*/;
@@ -328,6 +344,49 @@ function readCounts(text: string, catalog: Catalog): Array<{ itemId: string; qua
   return new Set(counts.map((count) => count.itemId)).size === counts.length ? counts : null;
 }
 
+/**
+ * A delivery, waste or own use: "received pork 10kg for 6000", "mzigo beef 30
+ * goat 10", "pork 10kg imefika". undefined when it isn't one (read on); null
+ * when it starts like one but doesn't fit (Zaina reads it).
+ */
+function readMove(text: string, catalog: Catalog): Parsed | null | undefined {
+  const after = RECEIVED_AFTER.exec(text);
+  const trailing = Boolean(after) && !RECEIVED_START.test(text);
+  // How it was paid makes it a sale ("beef 2 cash in"), never a delivery.
+  if (trailing && /\b(cash|kash|kesh|taslimu|mpesa|till|credit|deni)\b/.test(text)) return undefined;
+  const moving = trailing && after ? `received ${(text.slice(0, after.index) + text.slice(after.index + after[0].length)).trim()}` : text;
+  // A word after the item that didn't make a delivery ("beef 2 cash in"): read as usual.
+  const unsure = trailing ? undefined : null;
+  for (const [start, move] of [[RECEIVED_START, "received"], [WASTE_START, "waste"], [OWN_USE_START, "own_use"]] as const) {
+    if (!start.test(moving)) continue;
+    let body = moving.replace(start, "").replace(/^stock\b\s*:?\s*/, "");
+    let costMinor: number | null = null;
+    let paidFrom: "cash" | "mpesa" | "owner" | "credit" | null = null;
+    if (move === "received") {
+      body = body.replace(/\b(for|cost|costing|kwa|bei)\s+(?:ksh\s+)?(\d+(?:\.\d+)?)(\s*\/=)?/, (_match, _word, value) => { costMinor = minor(Number(value)); return " "; });
+      body = body.replace(/\b(?:paid\s+)?(?:by\s+|from\s+|with\s+)?(cash|mpesa|m-pesa|owner|credit|deni)\s*$/, (_match, word) => { paidFrom = word === "deni" ? "credit" : word === "m-pesa" ? "mpesa" : word; return " "; });
+    }
+    const found = pairs(body.replace(/\s+/g, " ").trim());
+    // "received pork 10kg 6000", "… ksh 6000": what it cost, after the quantity.
+    const tail = found?.at(-1);
+    if (move === "received" && found && found.length > 1 && tail && !tail.name && costMinor === null && (tail.amount || tail.number >= 100)) {
+      costMinor = minor(tail.number);
+      found.pop();
+    }
+    if (!found || !found.length) return unsure;
+    const items: Array<{ itemId: string; quantity: number }> = [];
+    for (const pair of found) {
+      const item = findItem(pair.name, catalog);
+      if (!item || pair.amount || pair.number <= 0 || items.some((entry) => entry.itemId === item.id)) return unsure;
+      items.push({ itemId: item.id, quantity: pair.number });
+    }
+    const paid = costMinor ? paidFrom ?? "owner" : null;
+    if (items.length > 1) return { kind: "moves", move, items, costMinor, paidFrom: paid };
+    return { kind: "move", move, itemId: items[0].itemId, quantity: items[0].quantity, costMinor, paidFrom: paid };
+  }
+  return undefined;
+}
+
 /** What a message means for the shop book, or null to let Zaina read it. */
 export function readShopMessage(raw: string, catalog: Catalog): Parsed | null {
   const text = normalize(raw);
@@ -340,14 +399,24 @@ export function readShopMessage(raw: string, catalog: Catalog): Parsed | null {
   }
 
   if (OPENING_START.test(text)) {
-    const body = text.replace(OPENING_START, "").replace(/^count\b\s*/, "").trim();
+    const body = text.replace(OPENING_START, "").replace(COUNT_WORD, "").trim();
     if (!body) return { kind: "guide", flow: "opening", counts: [], cashMinor: null, tillMinor: null };
     const counts = readCounts(body, catalog);
     return counts ? { kind: "counts", which: "opening", counts } : null;
   }
 
+  if (STOCK_QUESTION.test(text)) {
+    // "stock" alone starts the morning count while there isn't one (src/shop/whatsapp.ts decides).
+    return /^(stock|stoki|count|hesabu)$/.test(text) ? { kind: "guide", flow: "opening", counts: [], cashMinor: null, tillMinor: null, loose: true } : { kind: "stock" };
+  }
+
+  if (/^(stock|stoki) (in|out)\b/.test(text) === false && LOOSE_START.test(text)) {
+    const counts = readCounts(text.replace(LOOSE_START, "").trim(), catalog);
+    if (counts) return { kind: "counts", which: "opening", counts, loose: true };
+  }
+
   if (CLOSE_START.test(text)) {
-    let body = text.replace(CLOSE_START, "");
+    let body = text.replace(CLOSE_START, "").replace(COUNT_WORD, "");
     let cashMinor: number | null = null;
     let tillMinor: number | null = null;
     body = body.replace(/\b(cash|kesh|taslimu)\s+(?:ksh\s+)?(\d+(?:\.\d+)?)\b/, (_match, _word, value) => { cashMinor = minor(Number(value)); return " "; });
@@ -361,20 +430,13 @@ export function readShopMessage(raw: string, catalog: Catalog): Parsed | null {
     return { kind: "close", counts, cashMinor, tillMinor };
   }
 
-  for (const [start, move] of [[RECEIVED_START, "received"], [WASTE_START, "waste"], [OWN_USE_START, "own_use"]] as const) {
-    if (!start.test(text)) continue;
-    let body = text.replace(start, "");
-    let costMinor: number | null = null;
-    let paidFrom: "cash" | "mpesa" | "owner" | "credit" | null = null;
-    if (move === "received") {
-      body = body.replace(/\b(for|cost|costing|kwa|bei)\s+(?:ksh\s+)?(\d+(?:\.\d+)?)(\s*\/=)?/, (_match, _word, value) => { costMinor = minor(Number(value)); return " "; });
-      body = body.replace(/\b(?:paid\s+)?(?:by\s+|from\s+|with\s+)?(cash|mpesa|m-pesa|owner|credit|deni)\s*$/, (_match, word) => { paidFrom = word === "deni" ? "credit" : word === "m-pesa" ? "mpesa" : word; return " "; });
-    }
-    const found = pairs(body.replace(/\s+/g, " ").trim());
-    if (!found || found.length !== 1) return null;
-    const item = findItem(found[0].name, catalog);
-    if (!item || found[0].amount || found[0].number <= 0) return null;
-    return { kind: "move", move, itemId: item.id, quantity: found[0].number, costMinor, paidFrom: costMinor ? paidFrom ?? "owner" : null };
+  const moved = readMove(text, catalog);
+  if (moved !== undefined) return moved;
+
+  // "pork 5 left", "remaining: pork 5, beef 3": what's on the shelf now.
+  if (SHELF_WORD.test(text)) {
+    const counts = readCounts(text.replace(SHELF_WORDS, " ").replace(/^\s*:?\s*/, "").replace(/\s+/g, " ").trim(), catalog);
+    if (counts) return { kind: "shelf", counts };
   }
 
   if (EXPENSE_START.test(text)) {
