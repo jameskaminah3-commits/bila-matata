@@ -172,6 +172,7 @@ test("stock as people say it: deliveries in any words, several at once, the coun
   for (const text of ["beef 5 left", "beef remaining 5kg", "beef imebaki 5", "left: beef 5"]) assert.deepEqual(read(text), { kind: "shelf", counts: [{ itemId: "beef", quantity: 5 }] }, text);
   for (const text of ["stock iko aje", "check stock", "how much beef is left?", "beef imebaki ngapi", "what's left"]) assert.deepEqual(read(text), { kind: "stock" }, text);
   assert.equal((read("stock") as any).loose, true);
+  assert.deepEqual(read("Now stock beef 34kgs"), read("stock beef 34"), "a small word in front");
   // A sale is still a sale, and a word that doesn't make a delivery leaves it to the sale reader.
   assert.deepEqual((read("beef 2 cash") as any).kind, "sale");
   assert.notEqual((read("beef 2 cash in") as any)?.kind, "move", "paid: a sale, not a delivery");

@@ -218,3 +218,19 @@ test("the butchery connects its own number: that one takes over, nobody links ag
   // The owner, on both teams: only the studio is left on the studio's number.
   assert.doesNotMatch(await whatsapp(OWNER, "TEST:whoami"), /^\*/, "one team here now: no heading");
 });
+
+test("an admin who isn't on the team gets no code, and a link that would reach nobody is undone and said", async () => {
+  // An admin opens any business, but its WhatsApp only knows its team: no code to send.
+  const refused = await api("POST", "/v1/staff/businesses/tetrak/my-whatsapp", {}, tokens.ops);
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.error, "not_on_team");
+  assert.equal((await api("GET", "/v1/staff/businesses/tetrak/my-whatsapp", undefined, tokens.ops)).body.on_team, false);
+  assert.equal((await tetrak("GET", "/my-whatsapp")).body.on_team, true);
+  // A code made before this check: the link is undone at once, and the reply says why.
+  const ADMIN = "254700777444";
+  await platform.db.query(
+    `insert into staff_whatsapp (business_id, user_id, link_code, link_expires_at) select 'tetrak', id, '515151', now() + interval '10 minutes' from staff_users where email = 'ops@example.com'
+     on conflict (business_id, user_id) do update set link_code = excluded.link_code, link_expires_at = excluded.link_expires_at`);
+  assert.match(await whatsapp(ADMIN, "LINK 515151", OWN_NUMBER), /That code is from an account that isn't on Tetrak Butchery's team, so this number wasn't linked\. Add yourself under Team/);
+  assert.equal((await platform.db.query("select count(*)::int as n from staff_whatsapp where address = $1", [ADMIN])).rows[0].n, 0);
+});

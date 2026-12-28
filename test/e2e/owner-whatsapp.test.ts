@@ -265,6 +265,9 @@ test("on the studio's own WhatsApp, a client's team member is recognised by the 
   assert.equal(await studio(OWNER, has("RECOGNISED CLIENT ON WHATSAPP")), "yes");
   assert.equal(await studio(OWNER, has("so you're talking to Mama, their owner")), "yes");
   assert.equal(await studio(OWNER, has("Kibanda Kitchen")), "yes");
+  // Nothing is recorded here, so nothing is offered; a known client isn't asked who they are.
+  assert.equal(await studio(OWNER, has("never ask them to reply YES")), "yes");
+  assert.equal(await studio(OWNER, has("never ask for their name, phone or email")), "yes");
   const ownerTools = await studio(OWNER, "TEST:whoami");
   assert.match(ownerTools, /business_numbers/);
   assert.doesNotMatch(ownerTools, /prepare_|propose_action/, "look-ups only here: changes stay on their own number or the dashboard");

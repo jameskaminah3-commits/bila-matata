@@ -54,9 +54,13 @@ export function registerOwnerRoutes(app: Express, config: PlatformConfig): void 
     const line = await getNumber(STUDIO.businessId);
     return line?.status === "active" ? { number: line.displayPhoneNumber ?? STUDIO.whatsappDisplay, shared: true, connected: true } : { number: null, shared: false, connected: false };
   };
+  /** On the team (an admin can open any business without being on it, and WhatsApp only knows the team). */
+  const onTeam = (businessId: string, userId: string) => inBusiness(async (_db, client) => (await client.query(
+    "select 1 from staff_memberships where business_id = $1 and user_id = $2", [businessId, userId])).rowCount === 1, businessId);
   const view = async (businessId: string, userId: string) => {
-    const [mine, line] = await Promise.all([linkedNumber(businessId, userId), lineOf(businessId)]);
+    const [mine, line, team] = await Promise.all([linkedNumber(businessId, userId), lineOf(businessId), onTeam(businessId, userId)]);
     return {
+      on_team: team,
       linked_number: mine.address ? `+${mine.address}` : null,
       code: mine.code,
       code_expires_at: mine.expiresAt,
@@ -75,6 +79,8 @@ export function registerOwnerRoutes(app: Express, config: PlatformConfig): void 
   app.post(`${base}/my-whatsapp`, staff, requireBusinessRole("agent"), handle(async (req, res) => {
     const { business, user } = staffOf(req);
     if (!(await lineOf(business!.id)).connected) return res.status(409).json({ error: "whatsapp_not_connected", message: "Connect the business's WhatsApp number first." });
+    // A code an admin's phone could send, but that would reach nobody: said now, not after.
+    if (!(await onTeam(business!.id, user.id))) return res.status(409).json({ error: "not_on_team", message: "You're signed in as a Bila Matata admin, not on this business's team, so its WhatsApp wouldn't know you. Add yourself under Team (your own email, as owner or manager), then link your number." });
     await newLinkCode(business!.id, user.id);
     res.status(201).json(await view(business!.id, user.id));
   }));

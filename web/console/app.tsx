@@ -683,7 +683,7 @@ function AlertsDialog(props: { me: Me; businessId: string | null; onClose: () =>
 }
 
 type MyWhatsapp = {
-  linked_number: string | null; code: string | null; business_number: string | null; whatsapp_connected: boolean; shared_line?: boolean;
+  on_team?: boolean; linked_number: string | null; code: string | null; business_number: string | null; whatsapp_connected: boolean; shared_line?: boolean;
   alerts: { on: boolean; paid: boolean; free_until: string | null; sent_at: string | null; error: string | null; error_at: string | null } | null;
 };
 
@@ -701,6 +701,7 @@ function WhatsappAlerts(props: { businessId: string }) {
       <h3>On WhatsApp</h3>
       {data.shared_line ? <p className="muted small">For now this business uses Bila Matata's WhatsApp number: what you send there goes to this business only, and replies are headed with its name. When it connects its own number, just write to that one instead.</p> : null}
       {!data.whatsapp_connected ? <p className="muted">The business's WhatsApp number isn't connected yet.</p>
+        : data.on_team === false ? <p className="muted">You're here as a Bila Matata admin, not on this business's team, so WhatsApp can't link you to it. Add yourself under Team (your own email, as owner or manager) first.</p>
         : !data.linked_number ? (
           data.code ? (
             <div className="stack-tight">

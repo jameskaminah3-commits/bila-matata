@@ -11,7 +11,7 @@ import { timeAgo } from "../format.ts";
 import { atLeast, type Role } from "../types.ts";
 import { Button, ErrorLine, Message, useAction, useEvery, useLoad } from "../ui.tsx";
 
-type Mine = { linked_number: string | null; code: string | null; code_expires_at: string | null; business_number: string | null; whatsapp_connected: boolean };
+type Mine = { on_team?: boolean; linked_number: string | null; code: string | null; code_expires_at: string | null; business_number: string | null; whatsapp_connected: boolean };
 type Change = { id: string; kind: string; summary: string; status: "pending" | "applied" | "cancelled" | "expired" | "failed"; result: string | null; created_at: string; by: string };
 
 const STATUS: Record<Change["status"], { text: string; tone: string }> = {
@@ -46,6 +46,7 @@ export function OwnerWhatsapp(props: { businessId: string; role: Role }) {
         <p className="muted small">Zaina prepares each change and shows exactly what it will affect. <strong>Nothing changes until you reply YES.</strong> Only managers and owners can make changes.</p>
         <Message message={action.message} />
         {!data.whatsapp_connected ? <p className="message error">Connect the business's WhatsApp number first (Settings → WhatsApp).</p>
+          : data.on_team === false ? <p className="message error" data-testid="not-on-team">You're here as a Bila Matata admin, not on this business's team, so WhatsApp can't link you to it. Add yourself under Team (your own email, as owner or manager) first.</p>
           : data.linked_number ? (
             <div className="stack-tight">
               <p>Your number <strong>{data.linked_number}</strong> is linked. Write to {data.business_number ?? "the business's WhatsApp number"} to manage the business.</p>

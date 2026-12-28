@@ -26,6 +26,7 @@ import type { WhatsappContext } from "../channels/whatsapp/context.ts";
 import { splitMessage, toWhatsappText } from "../channels/whatsapp/format.ts";
 import { sendButtons, sendList, sendText } from "../channels/whatsapp/graph.ts";
 import { answerGuide, applyShopChange, guideAgain, isGuide, runShopTool, unpaidNote, SHOP_INSTRUCTIONS, shopDeclarations, shopFor, shopReply, type GuideStep, type Lang, type ShopReply } from "../shop/whatsapp.ts";
+import { getBook } from "../shop/store.ts";
 import type { Catalog as ShopCatalog } from "../shop/store.ts";
 import { connectionFor, teamLineFor } from "../channels/whatsapp/numbers.ts";
 import { anyBusinessById } from "../businesses/registry.ts";
@@ -256,8 +257,14 @@ async function linkFrom(ctx: WhatsappContext, line: Business, address: string, c
     return;
   }
   const staff = await staffForNumber(business.id, address);
+  if (!staff) {
+    // Linked to someone not on the team (an admin's code): nothing would ever answer it, so it's undone and said.
+    await inBusiness((_db, client) => client.query("update staff_whatsapp set address = null, linked_at = null, line_chosen_at = null where business_id = $1 and user_id = $2 and address = $3", [business.id, linked, address]), business.id);
+    await reply(ctx, line, null, address, `That code is from an account that isn't on ${business.name}'s team, so this number wasn't linked. Add yourself under Team (your own email, as owner or manager), then get a new code.`);
+    return;
+  }
   await openAlertWindow(business.id, address).catch((error) => console.error("[owner] alert window not kept:", error));
-  const shop = staff ? await shopFor(business, staff) : null;
+  const shop = await shopFor(business, staff);
   const others = business.id === STUDIO.businessId || line.id === STUDIO.businessId
     ? (await lineTeamsOf(STUDIO.businessId, address)).filter((team) => !team.moved && team.businessId !== business.id)
     : [];
@@ -265,7 +272,7 @@ async function linkFrom(ctx: WhatsappContext, line: Business, address: string, c
     ? `\nThis is Bila Matata's WhatsApp, which ${business.name} uses for now: what you send here goes to ${business.name} only.`
     : "";
   const switching = others.length ? `\nThis number is on more than one team here: send SWITCH to change business.` : "";
-  const hello = staff ? `Karibu, ${staff.name.split(" ")[0]}! ` : "";
+  const hello = `Karibu, ${staff.name.split(" ")[0]}! `;
   await reply(ctx, business, staff, address, hello + (shop
     ? `Linked. This number now keeps ${business.name}'s shop book with Zaina. Send MENU to start, or a sale like "${shop.options.find((option) => option.active)?.name.toLowerCase() ?? "sold 1200"} ${shop.options.length ? "2 " : ""}cash". Nothing is saved until you tap YES.\nKwa Kiswahili, tuma KISWAHILI.`
     : `Linked. This number now manages ${business.name} with Zaina. Try "How many orders today?" or "Change the price of chicken to 450". Nothing changes until you reply YES.`) + onLine + switching);
@@ -436,6 +443,9 @@ async function applyAnswered(ctx: WhatsappContext, business: Business, staff: St
 }
 
 /** The shop book's answer, sent the WhatsApp way: a list, buttons, a question, or text; note (if any) goes first. */
+/** Without the shop book: what it is, and where it's switched on, so a count or a sale isn't half-promised. */
+const SHOP_OFF = "The shop book (the counter's morning count, sales, deliveries, cash and the close) is off for this business, so none of those can be recorded here. If they send one, say so plainly and that a manager or the owner switches it on in the dashboard: Settings → What you offer → Run the business; it then works here at once. Meanwhile prepare_stock_change can still mark an item out of stock, back in, or how many are left on the online menu.";
+
 async function sendShop(ctx: WhatsappContext, business: Business, staff: Staff, address: string, answer: ShopReply | GuideStep, note: string | null = null): Promise<void> {
   const first = (text: string) => (note ? `${note}\n\n${text}` : text);
   switch (answer.kind) {
@@ -591,7 +601,7 @@ async function systemPrompt(business: Business, staff: Staff, shop: ShopCatalog 
     "When they ask to change something, find what it applies to (find_items for an item's id) and prepare it with the matching prepare_ tool. Nothing changes until they reply YES: never say a change is done. One change at a time.",
     "Today's specials, events and offers (\"Karaoke tonight from 8pm\", \"Today's special: grilled tilapia 1200\", \"Live band every Friday\"): prepare_whats_on, with their words as the text (only tidied: capitals, spelling, KSh before a price). Tonight or today is today's date; a weekday is the next one, or every week when they say every. To take one down, find it with whats_on.",
     ROLE_RANK[staff.role as keyof typeof ROLE_RANK] < ROLE_RANK.manager ? "They can ask questions but can't make changes: changes need a manager or the owner." : "",
-    shop ? SHOP_INSTRUCTIONS : "",
+    shop ? SHOP_INSTRUCTIONS : ROLE_RANK[staff.role as keyof typeof ROLE_RANK] >= ROLE_RANK.agent && !(await getBook(business.id)).enabled ? SHOP_OFF : "",
     "If something can't be done here (photos, rooms, staff, payments), say where in the dashboard it is. Reply briefly, in their language (English or Swahili).",
   ].filter(Boolean).join("\n");
 }

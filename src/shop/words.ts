@@ -389,7 +389,8 @@ function readMove(text: string, catalog: Catalog): Parsed | null | undefined {
 
 /** What a message means for the shop book, or null to let Zaina read it. */
 export function readShopMessage(raw: string, catalog: Catalog): Parsed | null {
-  const text = normalize(raw);
+  // "Now stock pork 34kg", "please received beef 10": the small words in front aren't the entry.
+  const text = normalize(raw).replace(/^((now|please|pls|plz|ok|okay|sawa|so|then|tafadhali|sasa)\b[\s,:]*)+/, "");
   if (!text || text.length > 400) return null;
 
   const cancel = CANCEL_LAST.exec(text);
