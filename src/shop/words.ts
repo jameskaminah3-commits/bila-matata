@@ -29,7 +29,8 @@ export type Payment = "cash" | "mpesa" | "credit";
 export type ParsedLine = { optionId?: string; name?: string; quantity?: number; amountMinor?: number; unitPriceMinor?: number };
 export type Parsed =
   // payment null: the sale was sent without it ("cooked pork 100"), so it's asked with one tap.
-  | { kind: "sale"; lines: ParsedLine[]; payment: Payment | null; mpesaCode: string | null; customer: string | null }
+  /** paidMinor: only part paid now (by payment, cash or M-Pesa); the rest is owed by customer. */
+  | { kind: "sale"; lines: ParsedLine[]; payment: Payment | null; mpesaCode: string | null; customer: string | null; paidMinor?: number }
   /** loose: said with "stock" or "count", not "morning": once the morning count is in, it's asked what it is. */
   | { kind: "counts"; which: "opening"; counts: Array<{ itemId: string; quantity: number }>; loose?: true }
   | { kind: "close"; counts: Array<{ itemId: string; quantity: number }>; cashMinor: number | null; tillMinor: number | null }
@@ -109,7 +110,7 @@ const isNumber = (word: string) => /^\d+(\.\d+)?$/.test(word);
 const words = (text: string) => text.split(" ").filter((word) => word && word !== "," && word !== "and" && word !== "na" && word !== "+" && word !== "x" && word !== "×");
 const clean = (name: string) => name.replace(/\s+/g, " ").trim();
 
-type Pair = { name: string; number: number; amount: boolean; unit: string | null; unitPrice: number | null };
+type Pair = { name: string; number: number; amount: boolean; unit: string | null; unitPrice: number | null; parts?: number[] };
 
 /** "<name> <number> [unit]" pairs, or "<number> [unit] <name>"; amounts marked ("ya 500", "500/="); null if a part doesn't fit. */
 function pairs(text: string): Pair[] | null {
@@ -334,14 +335,31 @@ function readSale(text: string, catalog: Catalog, quick: boolean): Parsed | null
   return { kind: "sale", lines, payment, mpesaCode, customer };
 }
 
-function readCounts(text: string, catalog: Catalog): Array<{ itemId: string; quantity: number }> | null {
+/** "pork 34kg, and 6.9kg": a number with no name after an item is more of it (two pieces, two crates). */
+function addUp(found: Pair[]): Pair[] | null {
+  const out: Pair[] = [];
+  for (const pair of found) {
+    const before = out[out.length - 1];
+    if (!pair.name && !pair.amount && before && !before.amount) {
+      before.parts = [...(before.parts ?? [before.number]), pair.number];
+      before.number = Math.round((before.number + pair.number) * 1000) / 1000;
+      continue;
+    }
+    out.push({ ...pair });
+  }
+  return out;
+}
+
+export type Count = { itemId: string; quantity: number; parts?: number[] };
+
+function readCounts(text: string, catalog: Catalog): Count[] | null {
   const found = pairs(text);
   if (!found || !found.length) return null;
-  const counts = [];
-  for (const pair of found) {
+  const counts: Count[] = [];
+  for (const pair of addUp(found) ?? []) {
     const item = findItem(pair.name, catalog);
     if (!item || pair.amount) return null;
-    counts.push({ itemId: item.id, quantity: pair.number });
+    counts.push({ itemId: item.id, quantity: pair.number, ...(pair.parts ? { parts: pair.parts } : {}) });
   }
   return new Set(counts.map((count) => count.itemId)).size === counts.length ? counts : null;
 }
@@ -377,7 +395,7 @@ function readMove(text: string, catalog: Catalog): Parsed | null | undefined {
     }
     if (!found || !found.length) return unsure;
     const items: Array<{ itemId: string; quantity: number }> = [];
-    for (const pair of found) {
+    for (const pair of addUp(found) ?? []) {
       const item = findItem(pair.name, catalog);
       if (!item || pair.amount || pair.number <= 0 || items.some((entry) => entry.itemId === item.id)) return unsure;
       items.push({ itemId: item.id, quantity: pair.number });
@@ -461,7 +479,9 @@ const NONE = /^(0|none|nothing|finished|zero|hakuna|imeisha|zimeisha|sifuri|nil)
 
 /** The one number in an answer ("12", "12.5 kg", "17,700", "nusu", "hakuna"), or null. */
 export function readNumber(text: string): number | null {
-  const plain = normalize(text).replace(/\b(kg|kgs|kilo|kilos|ksh|kes|sh|bob|shillings|pcs|pieces?|vipande|sahani|plates?|left|only|tu|iko|imebaki|zimebaki)\b|\/=/g, " ").replace(/\s+/g, " ").trim();
+  // "0ksh", "ksh500", "6.9kg": the number and its unit apart first.
+  const spaced = normalize(text).replace(/(\d)([a-z])/g, "$1 $2").replace(/([a-z])(\d)/g, "$1 $2");
+  const plain = spaced.replace(/\b(kg|kgs|kilo|kilos|ksh|kes|sh|bob|shillings|pcs|pieces?|vipande|sahani|plates?|left|only|tu|iko|imebaki|zimebaki)\b|\/=/g, " ").replace(/\s+/g, " ").trim();
   if (NONE.test(plain)) return 0;
   return /^\d+(\.\d+)?$/.test(plain) ? Number(plain) : null;
 }

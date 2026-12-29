@@ -25,7 +25,7 @@ import { businessCapabilities } from "../capabilities/of-business.ts";
 import type { WhatsappContext } from "../channels/whatsapp/context.ts";
 import { splitMessage, toWhatsappText } from "../channels/whatsapp/format.ts";
 import { sendButtons, sendList, sendText } from "../channels/whatsapp/graph.ts";
-import { answerGuide, applyShopChange, guideAgain, isGuide, runShopTool, unpaidNote, SHOP_INSTRUCTIONS, shopDeclarations, shopFor, shopReply, type GuideStep, type Lang, type ShopReply } from "../shop/whatsapp.ts";
+import { amendSale, answerGuide, applyShopChange, guideAgain, isGuide, runShopTool, shopExample, unpaidNote, SHOP_INSTRUCTIONS, shopDeclarations, shopFor, shopReply, type GuideStep, type Lang, type ShopReply } from "../shop/whatsapp.ts";
 import { getBook } from "../shop/store.ts";
 import type { Catalog as ShopCatalog } from "../shop/store.ts";
 import { connectionFor, teamLineFor } from "../channels/whatsapp/numbers.ts";
@@ -400,6 +400,9 @@ async function answerOwner(ctx: WhatsappContext, business: Business, staff: Staf
       // A sale left waiting for its payment isn't saved: said, so it isn't thought to be.
       note = unpaidNote(staff, waiting.payload);
     } else {
+      // "cash" or "credit Jose" while a sale waits for YES: that sale, paid this way, asked again.
+      const amended = waiting?.kind === "shop" ? await amendSale(business, staff, waiting.payload, text, shop) : null;
+      if (amended) return sendShop(ctx, business, staff, address, amended);
       // Or one whose question ran out of time since they last wrote: said once.
       note = await expiredUnpaid(business.id, staff);
     }
@@ -409,6 +412,7 @@ async function answerOwner(ctx: WhatsappContext, business: Business, staff: Staf
 
   const answer = await runAssistant(ctx, business, staff, shop);
   const lead = [note, answer.text].filter(Boolean).join("\n\n");
+  if (answer.guide) return sendShop(ctx, business, staff, address, answer.guide, lead || null);
   if (answer.summary) return replyConfirm(ctx, business, staff, address, lead, answer.summary);
   return reply(ctx, business, staff, address, lead);
 }
@@ -524,9 +528,10 @@ async function periodBounds(business: Business, period: string): Promise<{ from:
   }, business.id);
 }
 
-async function runTool(business: Business, staff: Staff, name: string, args: any, made: { summary: string | null }, shop: ShopCatalog | null = null): Promise<unknown> {
+async function runTool(business: Business, staff: Staff, name: string, args: any, made: Made, shop: ShopCatalog | null = null): Promise<unknown> {
   if (shop && (name === "shop_book" || name.startsWith("prepare_shop_"))) {
-    const { result, prepared } = await runShopTool(business, staff, name, args, shop);
+    const { result, prepared, guide } = await runShopTool(business, staff, name, args, shop);
+    if (guide) made.guide = guide;
     if (!prepared) return result;
     await savePending(business.id, staff.userId, prepared);
     made.summary = prepared.summary;
@@ -602,15 +607,36 @@ async function systemPrompt(business: Business, staff: Staff, shop: ShopCatalog 
     "Today's specials, events and offers (\"Karaoke tonight from 8pm\", \"Today's special: grilled tilapia 1200\", \"Live band every Friday\"): prepare_whats_on, with their words as the text (only tidied: capitals, spelling, KSh before a price). Tonight or today is today's date; a weekday is the next one, or every week when they say every. To take one down, find it with whats_on.",
     ROLE_RANK[staff.role as keyof typeof ROLE_RANK] < ROLE_RANK.manager ? "They can ask questions but can't make changes: changes need a manager or the owner." : "",
     shop ? SHOP_INSTRUCTIONS : ROLE_RANK[staff.role as keyof typeof ROLE_RANK] >= ROLE_RANK.agent && !(await getBook(business.id)).enabled ? SHOP_OFF : "",
+    // Their language is set (MENU, then Language): every reply in it, never a mix.
+    staff.lang === "sw" ? "Reply in Kiswahili, in short simple words, even when they mix in English or Sheng." : staff.lang === "en" ? "Reply in English, in short simple words, even when they mix in Kiswahili or Sheng: never switch language in a reply." : "Reply in the language of their last message, in short simple words; never mix two languages in one reply.",
+    "Write only the message for them: never your own reasoning or plans, and never talk about them as \"the user\".",
     "If something can't be done here (photos, rooms, staff, payments), say where in the dashboard it is. Reply briefly, in their language (English or Swahili).",
   ].filter(Boolean).join("\n");
 }
 
-async function runAssistant(ctx: WhatsappContext, business: Business, staff: Staff, shop: ShopCatalog | null): Promise<{ text: string; summary: string | null }> {
+type Made = { summary: string | null; guide?: GuideStep };
+
+/**
+ * Only the message for them: a small model sometimes thinks out loud in its
+ * reply ("The user gave two quantities… Let's ask for the cash"). Those notes
+ * are cut, up to their last sentence, wherever they mention "the user".
+ */
+export function messageOnly(raw: string): string {
+  const text = raw.trim();
+  if (!/\b(the user|user's|the person)\b/i.test(text)) return text;
+  const sentences = text.match(/[^.!?\n]+(?:[.!?]+|\n|$)/g) ?? [text];
+  const NOTE = /\b(the user|user's|the person)\b|^\s*(let's|let me (ask|check|see|think)|i should|i need to|i will|i'll (ask|check)|usually|so,? (i|we)|okay,|ok,)\b/i;
+  let cut = -1;
+  sentences.forEach((sentence, index) => { if (NOTE.test(sentence)) cut = index; });
+  console.warn("[owner] the model's own notes were cut from a reply");
+  return sentences.slice(cut + 1).join("").trim();
+}
+
+async function runAssistant(ctx: WhatsappContext, business: Business, staff: Staff, shop: ShopCatalog | null): Promise<{ text: string; summary: string | null; guide?: GuideStep }> {
   const history = await inBusiness(async (_db, client) => (await client.query<{ role: string; content: string }>(
     "select role, content from (select id, role, content from owner_messages where business_id = $1 and user_id = $2 order by id desc limit 12) t order by id", [business.id, staff.userId])).rows, business.id);
   const contents: any[] = history.map((row) => ({ role: row.role === "owner" ? "user" : "model", parts: [{ text: row.content }] }));
-  const made = { summary: null as string | null };
+  const made: Made = { summary: null };
   let text = "";
   try {
     const config = { systemInstruction: await systemPrompt(business, staff, shop), tools: [{ functionDeclarations: shop ? [...declarations, ...shopDeclarations] : declarations }] };
@@ -624,7 +650,7 @@ async function runAssistant(ctx: WhatsappContext, business: Business, staff: Sta
       const content = response.candidates?.[0]?.content;
       const calls = (content?.parts ?? []).filter((part: any) => part.functionCall);
       if (!calls.length) {
-        text = (response.text ?? "").trim();
+        text = messageOnly(response.text ?? "");
         break;
       }
       contents.push(content);
@@ -642,10 +668,18 @@ async function runAssistant(ctx: WhatsappContext, business: Business, staff: Sta
     console.error(`[owner] ${business.id}: the assistant failed:`, error);
     text = "Sorry, I couldn't do that just now. Please try again in a minute.";
   }
-  // The change and its question come from the server, word for word, whatever the model said.
-  if (made.summary) return { text, summary: made.summary };
-  return { text: text || (shop ? "Sorry, I didn't get that. Send MENU to see what I can do, or a sale like \"beef 2 cash\"." : "Sorry, I didn't get that. You can ask about today's orders, or tell me a price, stock or delivery change."), summary: null };
+  // The question asked one step at a time comes from the server, as it is.
+  if (made.guide) return { text: "", summary: null, guide: made.guide };
+  // The change and its question come from the server, word for word, whatever the model said;
+  // the model's line above it only if it adds something (not the summary again, not "tap YES").
+  if (made.summary) return { text: text.length <= 240 && !/\b(yes|ndio|ndiyo|gusa|bonyeza|tap|confirm)\b/i.test(text) ? text : "", summary: made.summary };
+  const first = catalogFirst(shop);
+  return { text: text || (shop
+    ? tr(staff, `I didn't catch that. A sale: "${shopExample(shop)}". Stock that came in: "received ${first} 30". Or send MENU.`, `Sijaelewa. Mauzo: "${shopExample(shop)}". Mzigo ulioingia: "tumepokea ${first} 30". Au tuma MENYU.`)
+    : "Sorry, I didn't get that. You can ask about today's orders, or tell me a price, stock or delivery change."), summary: null };
 }
+
+const catalogFirst = (shop: ShopCatalog | null) => shop?.items.find((item) => item.active)?.name.toLowerCase() ?? "beef";
 
 /** The team's tools, for the studio's help chat in the dashboard (src/studio/client-help.ts): the same checks, the same pending changes. */
 export { declarations as ownerToolDeclarations, runTool as runOwnerTool };

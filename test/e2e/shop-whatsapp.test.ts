@@ -291,3 +291,45 @@ test("stock through the day: deliveries in any words, \"stock\" after the mornin
   assert.doesNotMatch(blind, /\d+ kg/);
   assert.match(await whatsapp(ATTENDANT, "beef 5 left"), /^Nothing was saved: what's left is counted when you close\./);
 });
+
+test("the chat a real counter had: no thinking out loud, a count in two pieces, part paid, a payment for the sale waiting", async () => {
+  const say64 = (text: string) => `TEST:say64 ${Buffer.from(text).toString("base64")}`;
+  // The model's own notes never reach them: only the message.
+  const cut = await whatsapp(OWNER, say64("The user gave two quantities for Beef (34kg and 6.9kg). Let's ask for the cash counted in the drawer.How much beef is there in all?"));
+  assert.equal(cut, "How much beef is there in all?");
+  assert.doesNotMatch(cut, /the user|let's/i);
+  // Nothing left once the notes go: the shop's own examples, not another shop's.
+  const empty = await whatsapp(OWNER, say64("The user is unclear. Let's ask what they mean."));
+  assert.match(empty, /^I didn't catch that\. A sale: "beef \d/);
+  assert.match(empty, /Stock that came in: "received beef 30"/);
+
+  // A count in two pieces is added up, and the pieces shown.
+  const pieces = await whatsapp(OWNER, "morning beef 34kg, and 6.9kg");
+  assert.match(pieces, /40\.9 kg/);
+  assert.match(await whatsapp(OWNER, "NO"), /Cancelled/);
+
+  // "15 kg, 4000 paid, the rest by Jose": paid now and owed, never all on credit.
+  const day = (await shop("", undefined, tokens.owner, "GET")).body.today as string;
+  const part = await whatsapp(OWNER, raw64("prepare_shop_sale", { lines: [{ option_id: ids.beef, quantity: 10 }], payment: "cash", paid_now: 4000, customer: "jose" }));
+  assert.match(part, /^Sale: Beef 10 kg × KSh 750 = KSh 7,500\.\nTotal KSh 7,500: KSh 4,000 paid now \(cash\), KSh 3,500 on credit to jose\./i);
+  assert.doesNotMatch(part, /System said|Gusa/, "the model's line above the summary isn't repeated");
+  assert.match(await whatsapp(OWNER, "YES"), /^Saved: KSh 7,500, KSh 4,000 paid and KSh 3,500 on credit to jose\./i);
+  const both = (await shop(`/days/${day}`, undefined, tokens.owner, "GET")).body.sales.filter((sale: any) => !sale.voided && (sale.totalMinor === 350_000 || sale.totalMinor === 400_000));
+  assert.deepEqual(both.map((sale: any) => [sale.totalMinor, sale.payment]).sort(), [[350_000, "credit"], [400_000, "cash"]]);
+  // Part paid, without saying how: asked, not guessed.
+  assert.match(await whatsapp(OWNER, raw64("prepare_shop_sale", { lines: [{ option_id: ids.beef, quantity: 10 }], payment: "credit", paid_now: 4000, customer: "Jose" })), /How was the KSh 4,000 paid: cash or M-Pesa\?/);
+
+  // A payment sent while a sale waits for YES: that sale, paid that way, asked again.
+  assert.match(await whatsapp(ATTENDANT, "goat 2 cash"), /Total KSh 1,700, cash\./);
+  const amended = await whatsapp(ATTENDANT, "credit Mama Njeri");
+  assert.match(amended, /Goat 2 kg × KSh 850 = KSh 1,700\.\nTotal KSh 1,700, on credit to Mama Njeri\./);
+  assert.match(await whatsapp(ATTENDANT, "NO"), /Cancelled/);
+
+  // A close the model starts with part of it: the rest asked one question at a time, by the book, never the model's own questions.
+  const close = await whatsapp(OWNER, raw64("prepare_shop_close", { counts: [{ item_id: ids.Beef, quantity: 10 }] }));
+  assert.match(close, /^Closing .+\nNow count the cash in the drawer, the float too\. How many shillings\?/);
+  assert.doesNotMatch(close, /System said/);
+  // "0ksh": no cash in the drawer is an answer too.
+  assert.match(await whatsapp(OWNER, "0ksh"), /the M-Pesa total on today's till statement\?/);
+  assert.match(await whatsapp(OWNER, "NO"), /Cancelled: nothing was changed\./);
+});

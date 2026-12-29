@@ -173,10 +173,20 @@ test("stock as people say it: deliveries in any words, several at once, the coun
   for (const text of ["stock iko aje", "check stock", "how much beef is left?", "beef imebaki ngapi", "what's left"]) assert.deepEqual(read(text), { kind: "stock" }, text);
   assert.equal((read("stock") as any).loose, true);
   assert.deepEqual(read("Now stock beef 34kgs"), read("stock beef 34"), "a small word in front");
+  // Counted in two pieces: added up, the pieces kept to show.
+  assert.deepEqual(read("STOCK BEEF 34KG, and 6.9kg"), { kind: "counts", which: "opening", counts: [{ itemId: "beef", quantity: 40.9, parts: [34, 6.9] }], loose: true });
+  assert.deepEqual(read("received beef 10 and 5"), delivery(15));
   assert.deepEqual(read('"received beef 10"'), delivery(10), "copied from an example, quotes and all");
   assert.deepEqual(read("\u201cpaid transport 300\u201d"), read("paid transport 300"));
   // A sale is still a sale, and a word that doesn't make a delivery leaves it to the sale reader.
   assert.deepEqual((read("beef 2 cash") as any).kind, "sale");
   assert.notEqual((read("beef 2 cash in") as any)?.kind, "move", "paid: a sale, not a delivery");
   assert.equal(read("received beef 10 beef 5"), null, "the same item twice: Zaina asks");
+});
+
+test("a number with its unit stuck on: 0ksh, ksh500, 6.9kg", () => {
+  assert.equal(readNumber("0ksh"), 0);
+  assert.equal(readNumber("ksh500"), 500);
+  assert.equal(readNumber("6.9kg"), 6.9);
+  assert.equal(readNumber("17,700"), readNumber("17700"));
 });
