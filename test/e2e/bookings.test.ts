@@ -333,6 +333,18 @@ const guestNumber = "254712000111";
 let lakeviewPay = "";
 
 test("Lakeview imports its rooms from a spreadsheet and connects M-Pesa Express on its own till (Safaricom checks the keys)", async () => {
+  // Cells copied from a spreadsheet, checked first: the preview saves nothing.
+  const copied = "Room type\tRooms\tSleeps\tPrice per night\tBooked\tBreakfast\nLake view tent\t3\t2\tKSh 14,000\tinstant\tyes\nLake view tent\t1\t2\t9000\tinstant\t\n";
+  const twice = await staff("lakeview", "POST", "/offerings/import", { csv: copied, dry_run: true });
+  assert.equal(twice.status, 400);
+  assert.match(twice.body.message, /Line 3: "Lake view tent" is named twice/);
+  const preview = await staff("lakeview", "POST", "/offerings/import", { csv: copied.split("\n").slice(0, 2).join("\n"), dry_run: true });
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.deepEqual(preview.body, {
+    rooms: [{ line: 2, name: "Lake view tent", units: 3, max_guests: 2, nightly_display: "KSh 14,000", booking_mode: "instant", action: "add" }],
+    ignored: ["Breakfast"],
+  });
+  assert.equal((await staff("lakeview", "GET", "/offerings")).body.offerings.some((offering: any) => offering.name === "Lake view tent"), false, "a preview saves nothing");
   const imported = await staff("lakeview", "POST", "/offerings/import", {
     csv: "name,units,max_guests,nightly,min_nights,booking_mode,description\nLake view tent,3,2,\"14,000\",2,instant,\"Tent with a deck over the lake\"\nFamily banda,1,5,22000,2,request,Two rooms and a fireplace\n",
   });

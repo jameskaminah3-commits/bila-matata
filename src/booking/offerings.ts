@@ -248,17 +248,28 @@ export function publicOffering(offering: Offering, currency: BookingCurrency, re
 //   extra_guest_nightly, min_nights, booking_mode, description
 // Only name, units, max_guests and nightly are required. A row whose name
 // matches an existing room type updates it.
+//
+// People paste what they have, so it reads all of these: a CSV file, cells
+// copied from Excel or Google Sheets (tabs between them), a CSV saved with
+// semicolons, the mark Excel puts at the start of a saved file, quotes a
+// phone or a document turned curly, headings in plain words ("Room type",
+// "Rooms", "Sleeps", "Price per night"), amounts like "KSh 5,000" and
+// "on request". Columns it doesn't know are left out and named.
 
-/** The rows of a CSV text (quotes and commas inside quotes are understood). */
+/** The rows of a CSV text (quotes and commas inside quotes are understood), split on commas, tabs or semicolons. */
 export function parseCsv(text: string): string[][] {
+  let source = text.replace(/^\uFEFF/, "");
+  // Curly quotes only when there are no straight ones: a document or a phone changed them all.
+  if (!source.includes('"') && /[\u201C\u201D]/.test(source)) source = source.replace(/[\u201C\u201D]/g, '"');
+  const delimiter = delimiterOf(source);
   const rows: string[][] = [];
   let row: string[] = [];
   let field = "";
   let quoted = false;
-  for (let i = 0; i < text.length; i += 1) {
-    const char = text[i];
+  for (let i = 0; i < source.length; i += 1) {
+    const char = source[i];
     if (quoted) {
-      if (char === '"' && text[i + 1] === '"') {
+      if (char === '"' && source[i + 1] === '"') {
         field += '"';
         i += 1;
       } else if (char === '"') {
@@ -266,13 +277,14 @@ export function parseCsv(text: string): string[][] {
       } else {
         field += char;
       }
-    } else if (char === '"' && field === "") {
+    } else if (char === '"' && field.trim() === "") {
       quoted = true;
-    } else if (char === ",") {
+      field = "";
+    } else if (char === delimiter) {
       row.push(field);
       field = "";
     } else if (char === "\n" || char === "\r") {
-      if (char === "\r" && text[i + 1] === "\n") i += 1;
+      if (char === "\r" && source[i + 1] === "\n") i += 1;
       row.push(field);
       if (row.some((cell) => cell.trim() !== "")) rows.push(row);
       row = [];
@@ -286,39 +298,99 @@ export function parseCsv(text: string): string[][] {
   return rows.map((cells) => cells.map((cell) => cell.trim()));
 }
 
+/** What separates the cells: a tab (cells copied from a spreadsheet), else a semicolon or a comma, whichever the header row has more of. */
+function delimiterOf(text: string): string {
+  const header = text.split(/\r?\n/).find((line) => line.trim() !== "") ?? "";
+  const outside = header.replace(/"[^"]*"/g, "");
+  if (outside.includes("\t")) return "\t";
+  const count = (char: string) => outside.split(char).length - 1;
+  return count(";") > count(",") ? ";" : ",";
+}
+
 export type CsvRoom = { line: number; input: Record<string, unknown> };
 
+const COLUMNS = ["name", "units", "max_guests", "nightly", "weekend_nightly", "included_guests", "extra_guest_nightly", "min_nights", "booking_mode", "description"] as const;
+type Column = (typeof COLUMNS)[number];
+
+/** Headings in plain words, as people write them, for each column. */
+const HEADINGS: Record<Column, string[]> = {
+  name: ["name", "room", "rooms_name", "room_name", "room_type", "type", "type_of_room"],
+  units: ["units", "rooms", "number_of_rooms", "no_of_rooms", "how_many", "how_many_rooms", "how_many_rooms_of_this_type", "count", "quantity", "qty"],
+  max_guests: ["max_guests", "sleeps", "guests", "max_guests_per_room", "guests_one_room_sleeps", "capacity", "occupancy", "max_occupancy", "people", "pax"],
+  nightly: ["nightly", "price", "rate", "price_per_night", "price_a_night", "per_night", "a_night", "nightly_price", "nightly_rate", "rate_per_night", "room_rate", "amount"],
+  weekend_nightly: ["weekend_nightly", "weekend", "weekend_price", "weekend_rate", "weekend_price_per_night"],
+  included_guests: ["included_guests", "guests_included", "guests_the_price_includes"],
+  extra_guest_nightly: ["extra_guest_nightly", "extra_guest", "extra_guest_price", "extra_person", "extra_person_price", "extra_guest_per_night"],
+  min_nights: ["min_nights", "minimum_nights", "min_stay", "minimum_stay"],
+  booking_mode: ["booking_mode", "booking", "booked", "mode", "how_it_s_booked", "how_booked"],
+  description: ["description", "details", "about", "notes", "what_s_included"],
+};
+
+/** "Price per night (KSh)" → "price_per_night", "KSh a night" → "a_night". */
+function headingKey(heading: string): string {
+  return heading.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/(^|_)(ksh|kes|usd|shillings?|dollars?)(?=_|$)/g, "").replace(/_+/g, "_").replace(/^_|_$/g, "");
+}
+
+function columnOf(heading: string): Column | null {
+  const key = headingKey(heading);
+  return COLUMNS.find((column) => HEADINGS[column].includes(key)) ?? null;
+}
+
+/** "on request" → request, "book now" → instant, "ask" → enquiry; anything else as written, for the checks to name. */
+function bookingModeOf(text: string): string {
+  const value = text.trim().toLowerCase();
+  if (/^(instant|instantly|book now|booked now|direct|online)$/.test(value)) return "instant";
+  if (/^(request|on request|by request|requests?)$/.test(value)) return "request";
+  if (/^(enquiry|inquiry|enquire|enquiries|ask|ask us)$/.test(value)) return "enquiry";
+  return value;
+}
+
+/** "3", "3 rooms", "sleeps 4" → the whole number in it; null when there's none or more than one. */
+function wholeIn(text: string): number | null {
+  const found = text.match(/\d+(?:[.,]\d+)?/g);
+  if (!found || found.length !== 1 || /[.,]/.test(found[0])) return null;
+  return Number(found[0]);
+}
+
 /** Room types from a spreadsheet, as inputs for validateOffering, or the first problem. */
-export function roomsFromCsv(text: string): { ok: true; rooms: CsvRoom[] } | { ok: false; error: string } {
+export function roomsFromCsv(text: string): { ok: true; rooms: CsvRoom[]; ignored: string[] } | { ok: false; error: string } {
   const rows = parseCsv(text);
   if (rows.length < 2) return { ok: false, error: "The spreadsheet needs a header row and at least one room type." };
   if (rows.length > 101) return { ok: false, error: "Up to 100 room types at a time." };
-  const header = rows[0].map((cell) => cell.toLowerCase().replace(/[\s-]+/g, "_"));
-  for (const required of ["name", "units", "max_guests", "nightly"]) {
-    if (!header.includes(required)) return { ok: false, error: `The header row needs a "${required}" column.` };
+  const columns = rows[0].map(columnOf);
+  const ignored = rows[0].filter((heading, index) => columns[index] === null && heading !== "");
+  const named: Record<Column, string> = { name: "Room type", units: "Rooms", max_guests: "Sleeps", nightly: "Price per night", weekend_nightly: "", included_guests: "", extra_guest_nightly: "", min_nights: "", booking_mode: "", description: "" };
+  for (const required of ["name", "units", "max_guests", "nightly"] as const) {
+    if (!columns.includes(required)) {
+      return { ok: false, error: `The header row needs a "${required}" column (or "${named[required]}"). It has: ${rows[0].join(", ") || "nothing"}.` };
+    }
   }
-  const known = ["name", "units", "max_guests", "nightly", "weekend_nightly", "included_guests", "extra_guest_nightly", "min_nights", "booking_mode", "description"];
-  const unknown = header.find((column) => !known.includes(column));
-  if (unknown) return { ok: false, error: `Unknown column "${unknown}". The columns are: ${known.join(", ")}.` };
+  const twice = COLUMNS.find((column) => columns.filter((found) => found === column).length > 1);
+  if (twice) return { ok: false, error: `Two columns mean "${twice}": keep one.` };
 
   const rooms: CsvRoom[] = [];
   for (const [index, cells] of rows.slice(1).entries()) {
     const line = index + 2;
-    const cell = (column: string) => cells[header.indexOf(column)] ?? "";
-    const number = (column: string) => (cell(column) === "" ? undefined : Number(cell(column)));
-    const money = (column: string) => {
+    const cell = (column: Column) => cells[columns.indexOf(column)] ?? "";
+    const number = (column: Column) => {
       if (cell(column) === "") return undefined;
-      const minor = toMinor(cell(column));
+      const value = wholeIn(cell(column));
+      if (value === null) throw new Error(`Line ${line}: ${column} "${cell(column)}" isn't a whole number.`);
+      return value;
+    };
+    const money = (column: Column) => {
+      if (cell(column) === "") return undefined;
+      const minor = toMinor(cell(column).replace(/^(ksh|kes|usd|sh)\.?\s*|\$/i, "").replace(/\s*(\/|per|a)\s*night$/i, "").replace(/\s+/g, ""));
       if (minor === null) throw new Error(`Line ${line}: ${column} "${cell(column)}" isn't an amount.`);
       return minor;
     };
     try {
       const pricing: Record<string, unknown> = { nightly: money("nightly") };
-      for (const column of ["weekend_nightly", "extra_guest_nightly"]) {
+      for (const column of ["weekend_nightly", "extra_guest_nightly"] as const) {
         const value = money(column);
         if (value !== undefined) pricing[column] = value;
       }
-      for (const column of ["included_guests", "min_nights"]) {
+      for (const column of ["included_guests", "min_nights"] as const) {
         const value = number(column);
         if (value !== undefined) pricing[column] = value;
       }
@@ -328,7 +400,7 @@ export function roomsFromCsv(text: string): { ok: true; rooms: CsvRoom[] } | { o
           name: cell("name"),
           units: number("units"),
           max_guests: number("max_guests"),
-          ...(cell("booking_mode") ? { booking_mode: cell("booking_mode").toLowerCase() } : {}),
+          ...(cell("booking_mode") ? { booking_mode: bookingModeOf(cell("booking_mode")) } : {}),
           ...(cell("description") ? { description: cell("description") } : {}),
           pricing,
         },
@@ -337,5 +409,5 @@ export function roomsFromCsv(text: string): { ok: true; rooms: CsvRoom[] } | { o
       return { ok: false, error: (error as Error).message };
     }
   }
-  return { ok: true, rooms };
+  return { ok: true, rooms, ignored };
 }

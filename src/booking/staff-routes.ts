@@ -22,7 +22,7 @@
 //   POST   offerings                           manager  { name, description?, units, max_guests, booking_mode?, pricing, status?, sort_order? }
 //   PUT    offerings/:offeringId               manager  the same, partly
 //   DELETE offerings/:offeringId               manager  deleted, or hidden when it has bookings
-//   POST   offerings/import                    manager  { csv }: room types from a spreadsheet
+//   POST   offerings/import                    manager  { csv, dry_run? }: room types from a spreadsheet (dry_run: what it would save, nothing saved)
 //   POST   quote                               viewer   { offering_id, check_in, check_out, guests, rooms? }: price and rooms free
 //   GET    calendar?from=&days=                viewer   rooms booked, held, blocked and free per night
 //   GET    blocks?from=&days=                  viewer   POST blocks (manager) { offering_id, starts_on, ends_on, units, reason? }
@@ -341,6 +341,23 @@ export function registerBookingRoutes(app: Express, config: PlatformConfig): voi
       const checked = validateOffering(room.input, current ? valuesOf(current) : undefined);
       if (!checked.ok) return res.status(400).json({ error: "invalid_csv", message: `Line ${room.line}: ${checked.error}` });
       plan.push({ line: room.line, current, value: checked.value });
+    }
+    const twice = plan.find((entry, index) => plan.findIndex((other) => other.value.name.toLowerCase() === entry.value.name.toLowerCase()) !== index);
+    if (twice) return res.status(400).json({ error: "invalid_csv", message: `Line ${twice.line}: "${twice.value.name}" is named twice in the spreadsheet.` });
+    if (req.body?.dry_run === true) {
+      const { currency } = await getBookingSettings(business.id);
+      return res.json({
+        rooms: plan.map((entry) => ({
+          line: entry.line,
+          name: entry.value.name,
+          units: entry.value.units,
+          max_guests: entry.value.maxGuests,
+          nightly_display: formatMoney((entry.value.pricing as { nightly: number }).nightly, currency),
+          booking_mode: entry.value.bookingMode,
+          action: entry.current ? "update" : "add",
+        })),
+        ignored: parsed.ignored,
+      });
     }
     let created = 0;
     let updated = 0;

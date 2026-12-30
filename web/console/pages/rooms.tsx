@@ -5,7 +5,7 @@
 // guests, fees and the deposit. The same rules price every booking, in the
 // chat and here. Rooms can be added from a spreadsheet, and dates closed.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api, businessPath } from "../api.ts";
 import { day } from "../format.ts";
 import { atLeast, type Block, type BookingMode, type Fee, type FeeBasis, type Offering, type Pricing, type Quote, type Role, type Season } from "../types.ts";
@@ -270,23 +270,91 @@ const CSV_EXAMPLE = `name,units,max_guests,nightly,weekend_nightly,min_nights,bo
 Garden double,4,2,6500,7500,2,instant,"Queen bed, garden view"
 Family cottage,1,5,15000,,,request,Two bedrooms and a kitchen`;
 
+type ImportPreview = {
+  rooms: Array<{ line: number; name: string; units: number; max_guests: number; nightly_display: string; booking_mode: BookingMode; action: "add" | "update" }>;
+  ignored: string[];
+};
+
+const BOOKED_AS: Record<BookingMode, string> = { instant: "booked instantly", request: "on request", enquiry: "enquiry only" };
+
+/**
+ * Room types from a spreadsheet: cells copied from Excel or Google Sheets, a
+ * CSV pasted or chosen as a file. "Check" shows what would be saved (nothing
+ * is saved yet), then "Import" saves it.
+ */
 function ImportRooms(props: { businessId: string; onClose: () => void; onDone: () => void }) {
   const [csv, setCsv] = useState("");
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const action = useAction();
+  const edit = (text: string) => {
+    setCsv(text);
+    setPreview(null);
+  };
+  const chooseFile = (file: File | undefined) => {
+    if (!file) return;
+    if (/\.(xlsx|xls|ods|numbers)$/i.test(file.name)) {
+      action.setMessage({ kind: "error", text: "That's a spreadsheet file, not a CSV. Open it, select the cells (the header row too), copy them and paste them below. Or save it as CSV and choose that file." });
+      return;
+    }
+    void action.run(async () => edit(await file.text()));
+  };
+  const check = () => void action.run(async () => {
+    setPreview(await api<ImportPreview>("POST", businessPath(props.businessId, "/offerings/import"), { csv, dry_run: true }));
+  });
+  const save = () => void action.run(async () => {
+    await api("POST", businessPath(props.businessId, "/offerings/import"), { csv });
+    props.onDone();
+  });
   return (
     <Modal title="Import room types" onClose={props.onClose}>
-      <p>Paste a spreadsheet saved as CSV: one room type per row. Amounts are in shillings (or dollars). A row with the name of an existing room type updates it.</p>
-      <pre className="snippet">{CSV_EXAMPLE}</pre>
-      <p className="muted small">Columns: name, units, max_guests and nightly are required; weekend_nightly, included_guests, extra_guest_nightly, min_nights, booking_mode (instant, request or enquiry) and description are optional.</p>
-      <Field label="Your CSV" wide><textarea rows={8} value={csv} onChange={(event) => setCsv(event.target.value)} spellCheck={false} /></Field>
-      <Message message={action.message} />
-      <div className="actions">
-        <Button onClick={props.onClose}>Cancel</Button>
-        <Button kind="primary" busy={action.busy} disabled={!csv.trim()} onClick={() => void action.run(async () => {
-          await api("POST", businessPath(props.businessId, "/offerings/import"), { csv });
-          props.onDone();
-        })}>Import</Button>
-      </div>
+      {preview ? (
+        <div className="stack-tight">
+          <p>{preview.rooms.length} room type{preview.rooms.length === 1 ? "" : "s"}, ready to save. Check them, then import.</p>
+          <ul className="customer-history">
+            {preview.rooms.map((room) => (
+              <li key={room.line}>
+                <div>
+                  <strong>{room.name}</strong>{room.action === "update" ? <> <span className="chip">Updates it</span></> : null}
+                  <div className="small muted">{room.units} room{room.units === 1 ? "" : "s"} · sleeps {room.max_guests} · {room.nightly_display} a night · {BOOKED_AS[room.booking_mode]}</div>
+                </div>
+              </li>
+            ))}
+          </ul>
+          {preview.ignored.length ? <p className="muted small">Left out, as they aren't room details: {preview.ignored.map((column) => `“${column}”`).join(", ")}.</p> : null}
+          <Message message={action.message} />
+          <div className="actions">
+            <Button onClick={() => setPreview(null)}>Back</Button>
+            <Button kind="primary" busy={action.busy} onClick={save}>Import {preview.rooms.length} room type{preview.rooms.length === 1 ? "" : "s"}</Button>
+          </div>
+        </div>
+      ) : (
+        <div className="stack-tight">
+          <p>Copy the rows from Excel or Google Sheets, header row included, and paste them below. Or choose a CSV file. One room type per row; amounts in shillings (or dollars). A row with the name of an existing room type updates it.</p>
+          <pre className="snippet">{CSV_EXAMPLE}</pre>
+          <p className="muted small">Needed: the room type's name, how many rooms, how many one sleeps and the price a night. Headings can be in plain words: "Room type", "Rooms", "Sleeps", "Price per night". Optional: weekend_nightly, included_guests, extra_guest_nightly, min_nights, booking_mode (instant, on request or enquiry) and description.</p>
+          <div className="actions start">
+            <Button onClick={() => fileInput.current?.click()}>Choose a file</Button>
+            <input
+              ref={fileInput}
+              type="file"
+              accept=".csv,.tsv,.txt,text/csv,text/tab-separated-values,text/plain,.xlsx,.xls"
+              className="visually-hidden"
+              aria-label="A CSV file"
+              onChange={(event) => {
+                chooseFile(event.target.files?.[0]);
+                event.target.value = "";
+              }}
+            />
+          </div>
+          <Field label="Your rooms" wide><textarea rows={8} value={csv} onChange={(event) => edit(event.target.value)} spellCheck={false} placeholder="Paste here" /></Field>
+          <Message message={action.message} />
+          <div className="actions">
+            <Button onClick={props.onClose}>Cancel</Button>
+            <Button kind="primary" busy={action.busy} disabled={!csv.trim()} onClick={check}>Check</Button>
+          </div>
+        </div>
+      )}
     </Modal>
   );
 }
