@@ -171,8 +171,20 @@ function customerNumbers(context: SanitizeContext): Set<string> {
 // Kenyan mobile numbers (07…, 01…, +254 7…, 254 1…) and other international "+" numbers.
 const PHONE_PATTERN = /(?<![\w+])(?:(?:\+?254[\s-]?|0)[17]\d{2}[\s-]?\d{3}[\s-]?\d{3}|\+\d{1,3}[\s-]?\d[\d\s-]{6,13}\d)(?![\w])/g;
 // M-Pesa paybill / till / account numbers, e.g. "Paybill 522522, account no. 1234".
-// "till" needs an explicit "number"/"no." so "till 2026-10-12" (a date) is left alone.
-const PAYMENT_NUMBER_PATTERN = /\b(pay\s?bill(?:\s+(?:no\.?|number))?|till\s+(?:no\.?|number)|buy\s+goods(?:\s+(?:till|number|no\.?))?|business\s+(?:no\.?|number)|account\s+(?:no\.?|number))(\s*[:#-]?\s*)(\d[\d\s-]{2,14}\d)/gi;
+// "till" counts with "number"/"no.", or straight before a till-length number
+// (5 to 8 digits, as "M-Pesa Till 123456"), so "till 2026-10-12" (a date) and
+// "open till 22:00" are left alone.
+const PAYMENT_NUMBER_PATTERN = /\b(pay\s?bill(?:\s+(?:no\.?|number))?|till\s+(?:no\.?|number)|till(?=\s+\d{5,8}(?!\d|[:/.-]\d))|buy\s+goods(?:\s+(?:till|number|no\.?))?|business\s+(?:no\.?|number)|account\s+(?:no\.?|number))(\s*[:#-]?\s*)(\d[\d\s-]{2,14}\d)/gi;
+
+/**
+ * The payment numbers (till, Paybill, account) in a result from the
+ * business's own system this turn, such as its shop's "Pay to till 600100":
+ * that business's own, so passed on as they are.
+ */
+export function paymentNumbersIn(value: unknown): string[] {
+  const text = typeof value === "string" ? value : JSON.stringify(value ?? "");
+  return Array.from(text.matchAll(PAYMENT_NUMBER_PATTERN), (match) => digitsOnly(match[3])).filter(Boolean);
+}
 
 function sanitizePlainText(text: string, context: SanitizeContext): string {
   const allowedNumbers = customerNumbers(context);

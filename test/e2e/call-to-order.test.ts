@@ -3,7 +3,8 @@
 // titled as an order (not "something you don't list"). With "call to order"
 // set, Zaina tells customers the number to call and the till to pay first,
 // and the reply keeps them. Removing a notification address, or switching a
-// person's alert emails off, stops their emails from the next alert.
+// person's alert emails off, stops their emails from the next alert. Each
+// business's numbers are its own: never another business's.
 
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
@@ -28,8 +29,8 @@ async function login(email: string) {
   assert.equal(response.status, 200, JSON.stringify(response.body));
   return response.body.token as string;
 }
-async function openChat() {
-  const opened = await fetch(`${BASE}/v1/sessions`, { method: "POST", headers: { "content-type": "application/json", origin: ORIGIN }, body: JSON.stringify({ business: "bistro" }) });
+async function openChat(business = "bistro") {
+  const opened = await fetch(`${BASE}/v1/sessions`, { method: "POST", headers: { "content-type": "application/json", origin: ORIGIN }, body: JSON.stringify({ business }) });
   return await opened.json() as { token: string; session_id: string };
 }
 async function say(chat: { token: string }, message: string) {
@@ -38,7 +39,7 @@ async function say(chat: { token: string }, message: string) {
   assert.equal(response.status, 200, JSON.stringify(body));
   return body.reply as string;
 }
-const told = async (words: string) => (await say(await openChat(), `TEST:has64 ${b64(words)}`)) === "yes";
+const told = async (words: string, business = "bistro") => (await say(await openChat(business), `TEST:has64 ${b64(words)}`)) === "yes";
 const leadsOf = async (sessionId: string) => ((await staff("GET", "/leads")).body.leads as any[]).filter((lead) => lead.sessionId === sessionId);
 
 before(async () => {
@@ -161,4 +162,33 @@ test("with call to order, Zaina gives the number and the till, and the reply kee
   // Switched off, she passes orders on again.
   assert.equal((await staff("PATCH", "/settings", { callToOrder: null })).status, 200);
   assert.ok(await told("Orders and delivery: arranged by the team."));
+});
+
+test("each business gives its own number and till, never another business's", async () => {
+  const ops = await login("ops@example.com");
+  const created = await api("POST", "/v1/platform/businesses", { id: "kibanda", name: "Kibanda Grill", tier: "starter", business_type: "restaurant", allowed_origins: [ORIGIN], owner: { email: "kibanda@example.com", name: "Owner", password: PASSWORD } }, ops);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const other = await login("kibanda@example.com");
+  const theirs = (method: string, route: string, body?: unknown) => api(method, `/v1/staff/businesses/kibanda${route}`, body, other);
+  assert.equal((await theirs("PUT", "/capabilities", { enabled: ["orders"] })).status, 200);
+  assert.equal((await theirs("PATCH", "/settings", { venuePayment: { till: "654321", paybill: null, account: null, name: "KIBANDA GRILL" }, callToOrder: { phone: "0799 888 777", upfront: true, note: null } })).status, 200);
+  assert.equal((await staff("PATCH", "/settings", { venuePayment: { till: "123456", paybill: null, account: null, name: "BUSTANI BISTRO" }, callToOrder: { phone: "0712 345 678", upfront: true, note: null } })).status, 200);
+
+  // Each is told its own number and till only.
+  assert.ok(await told("call 0712 345 678 to place the order, and pay before it's sent out by M-Pesa Till 123456 (BUSTANI BISTRO)."));
+  assert.ok(await told("call 0799 888 777 to place the order, and pay before it's sent out by M-Pesa Till 654321 (KIBANDA GRILL).", "kibanda"));
+  assert.ok(!(await told("0799 888 777")), "Bustani's chat never hears Kibanda's number");
+  assert.ok(!(await told("654321")), "or Kibanda's till");
+  assert.ok(!(await told("0712 345 678", "kibanda")), "and the other way round");
+
+  // Even if a reply named the other business's number or till, it's taken out; its own stay.
+  const mixed = "To order, call 0712 345 678 or 0799 888 777, and pay Till 123456 or Till 654321.";
+  const bistroReply = await say(await openChat(), `TEST:say64 ${b64(mixed)}`);
+  assert.match(bistroReply, /0712 345 678/);
+  assert.match(bistroReply, /123456/);
+  assert.doesNotMatch(bistroReply, /0799 888 777|654321/);
+  const kibandaReply = await say(await openChat("kibanda"), `TEST:say64 ${b64(mixed)}`);
+  assert.match(kibandaReply, /0799 888 777/);
+  assert.match(kibandaReply, /654321/);
+  assert.doesNotMatch(kibandaReply, /0712 345 678|123456/);
 });

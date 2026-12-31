@@ -57,6 +57,7 @@ import {
   collectCustomerLinks,
   composeCustomerReply,
   paymentDetailsFromToolResult,
+  paymentNumbersIn,
   paymentRecoveryMessage,
   redactMediaUrlsDeep,
   replaceMediaUrls,
@@ -332,12 +333,16 @@ async function runLockedTurn(input: TurnInput, connector: BusinessConnector, rec
   // Then the business's own additions: its industry's playbook, and any extra tools.
   const extras = await extrasFor(business, sessionId);
   const extraTools = new Map(extras.tools.map((tool) => [tool.declaration.name!, tool]));
-  // Links the business's own system returned this turn may be passed on as they are.
+  // Links and payment numbers the business's own system returned this turn may be passed on as they are.
   const systemLinks: string[] = [];
+  const systemNumbers: string[] = [];
   const runExtra = async (name: string, args: unknown) => {
     const tool = extraTools.get(name)!;
     const result = await tool.run(args, { business, sessionId, language });
-    if (tool.trustsLinks) linksIn(result, systemLinks);
+    if (tool.trustsLinks) {
+      linksIn(result, systemLinks);
+      systemNumbers.push(...paymentNumbersIn(result));
+    }
     return result;
   };
   const systemInstruction = withConciergeGuidance(await connector.systemPrompt(business)) + extras.prompt;
@@ -484,7 +489,7 @@ async function runLockedTurn(input: TurnInput, connector: BusinessConnector, rec
       const rules = replyRulesFor(await getBusinessSettings(business.id));
       // And the M-Pesa details it takes payments with (Bookings → Payments), which orders paid on delivery give too.
       const takes = paymentOptionsOf(await getBookingSettings(business.id)).mpesaManual;
-      const officialNumbers = [...rules.officialNumbers, ...(takes ? [takes.number, ...(takes.account ? [takes.account] : [])] : [])];
+      const officialNumbers = [...rules.officialNumbers, ...(takes ? [takes.number, ...(takes.account ? [takes.account] : [])] : []), ...systemNumbers];
       // The studio's own Zaina gives its WhatsApp and its line for calls (src/studio/brand.ts).
       const officialPhones = business.id === STUDIO.businessId ? [...rules.officialPhones, STUDIO.whatsapp, STUDIO.phone] : rules.officialPhones;
       finalText = sanitizeModelText(finalText, { customerTexts, ...rules, officialPhones, officialNumbers, allowedUrls: systemLinks });

@@ -7,6 +7,7 @@ import {
   formatToolHistoryEntry,
   neutralizeToolMarkers,
   paymentDetailsFromToolResult,
+  paymentNumbersIn,
   paymentRecoveryMessage,
   replaceMediaUrls,
   sanitizeModelText,
@@ -157,6 +158,20 @@ test("only the business's number or the customer's own number is passed on", () 
     sanitizeModelText(text, context),
     "Send M-Pesa to (number removed) or +254 700 000 001 (or 0700000001). We'll call you on +254712345678. UK desk: (number removed).",
   );
+});
+
+test("a till named without \"number\" is checked too, and its own till kept", () => {
+  const context = { customerTexts: [], officialNumbers: ["123456"] };
+  assert.equal(
+    sanitizeModelText("To order, pay by M-Pesa Till 123456. Not Till 654321. We're open till 22:00, and hold it till 2026-10-12.", context),
+    "To order, pay by M-Pesa Till 123456. Not Till (number removed). We're open till 22:00, and hold it till 2026-10-12.",
+  );
+});
+
+test("the payment numbers in a result from the business's own system are found", () => {
+  assert.deepEqual(paymentNumbersIn({ payment_instructions: "Pay to till 600100 once we confirm delivery.", total: "KSh 45,000" }), ["600100"]);
+  assert.deepEqual(paymentNumbersIn("Paybill 522522, account no. 88123"), ["522522", "88123"]);
+  assert.deepEqual(paymentNumbersIn({ total: "KSh 45,000", ready: "till 2026-10-12" }), []);
 });
 
 test("unknown paybill, till and account numbers are removed but dates are not", () => {
