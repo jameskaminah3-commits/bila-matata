@@ -373,6 +373,8 @@ export const leads = pgTable("leads", {
   customerId: uuid("customer_id"),
   /** Where the customer is ("Table 5", "Room 12"), from the code they scanned. */
   spot: text("spot"),
+  /** What a passed-on request is about (migration 0062): order, arrangement or unlisted. */
+  topic: text("topic").$type<"order" | "arrangement" | "unlisted">(),
 });
 export const leadKinds = ["lead", "request", "callback", "order"] as const;
 /** What a customer ordered through Zaina: lines from the catalogue, the total where every price is fixed, and how it reaches them. */

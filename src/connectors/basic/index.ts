@@ -75,7 +75,8 @@ export async function createLead(args: any, context: ToolContext) {
     phone: phoneTyped,
     interest: textArg(args?.interest) || null,
     notes: textArg(args?.notes) || null,
-  }, ["lead", "request"]);
+    kind: "lead",
+  });
   return saved.merged
     ? { ok: true, lead_id: saved.id, added_to_earlier: true, next_step: "This chat's details were already with the team: they're updated, and the team isn't alerted again." }
     : { ok: true, lead_id: saved.id };

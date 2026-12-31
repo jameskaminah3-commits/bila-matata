@@ -202,8 +202,8 @@ export function replyRulesFor(settings: BusinessSettings | null): { allowedHosts
   return {
     allowedHosts: [...new Set([...(settings?.allowedLinkHosts ?? []), ...(siteHost ? [siteHost] : [])])],
     allowedHostSuffixes: settings?.allowedLinkHostSuffixes ?? [],
-    // Its contact phone, and the number customers call to order (when it has its own).
-    officialPhones: [settings?.contactPhone, settings?.callToOrder?.phone].filter((value): value is string => Boolean(value)),
+    // Its contact phone (as stored and as shown: Zaina is given the shown one), and the number customers call to order.
+    officialPhones: [settings?.contactPhone, settings?.contactPhoneDisplay, settings?.callToOrder?.phone].filter((value): value is string => Boolean(value)),
     // Its own M-Pesa till or Paybill (and account), as it shows them on its menu and cards: given with orders paid on delivery.
     officialNumbers: [settings?.venuePayment?.till, settings?.venuePayment?.paybill, settings?.venuePayment?.account].filter((value): value is string => Boolean(value)),
   };

@@ -13,8 +13,8 @@
 //                          it's due
 //
 // Both are leads (kind request or callback), so they sit with the rest in
-// Leads. Only details the customer typed are kept. A chat leaves one of each:
-// passing it on again updates it, and the team is alerted once
+// Leads. Only details the customer typed are kept. Passing on the same thing
+// again in a chat updates its lead, and the team is alerted once
 // (leads/open-lead.ts).
 
 import { sessionSpot } from "../frontdoor/spot.ts";
@@ -104,16 +104,18 @@ async function passRequest(args: any, context: ExtraContext) {
   const when = textArg(args?.when).slice(0, 120);
   const budget = textArg(args?.budget).slice(0, 120);
   const notes = [when && `When: ${when}`, budget && `Budget: ${budget} (the customer's words)`].filter(Boolean).join("\n") || null;
-  const about = textArg(args?.about) as keyof typeof REQUEST_TITLES;
+  // The model names it; only a known value counts (never one of an object's own names).
+  const said = textArg(args?.about);
+  const about = Object.hasOwn(REQUEST_TITLES, said) ? said as keyof typeof REQUEST_TITLES : null;
   const spot = await sessionSpot(context.business.id, context.sessionId).catch(() => null);
   const saved = await saveChatLead({
     businessId: context.business.id, sessionId: context.sessionId, kind: "request",
-    name: contact.name, email: contact.email, phone: contact.phone, interest: request, notes, spot,
-  }, ["request", "lead"]);
+    name: contact.name, email: contact.email, phone: contact.phone, interest: request, notes, spot, topic: about,
+  });
   if (saved.merged) {
     return { ok: true, lead_id: saved.id, added_to_earlier: true, next_step: "This chat's request was already with the team: it's updated with this, and they aren't alerted again. Tell the customer you've added it. Don't promise it can be done, a price or a time." };
   }
-  const title = REQUEST_TITLES[about] ?? "A customer request";
+  const title = about ? REQUEST_TITLES[about] : "A customer request";
   void alertTeam(context.business, { kind: "lead", leadId: saved.id, sessionId: context.sessionId, title, summary: `${contact.name} asks: ${request}${when ? ` (${when})` : ""}.`.slice(0, 300) })
     .catch((error) => console.error("[leads] request alert failed:", error));
   return { ok: true, lead_id: saved.id, next_step: "Tell the customer you've passed their request to the team, who will get back to them. Don't promise it can be done, a price or a time." };
@@ -141,7 +143,7 @@ async function scheduleCallback(args: any, context: ExtraContext) {
     businessId: business.id, sessionId: context.sessionId, kind: "callback", spot,
     name: contact.name, email: contact.email, phone: contact.phone, interest: topic,
     callbackAt: callAt, callbackWindow: whenText || null,
-  }, ["callback"]);
+  });
   const when = callAt ? slotTime(callAt, business.timeZone) : whenText;
   if (saved.merged) {
     return { ok: true, lead_id: saved.id, call_at: when, added_to_earlier: true, next_step: `The call back this chat already arranged is now ${callAt ? "on " : ""}${when}, and the team isn't alerted twice. Tell the customer the team will call them then.` };

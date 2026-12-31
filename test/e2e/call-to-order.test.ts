@@ -101,6 +101,20 @@ test("a chat's order is one lead and one alert, titled as an order", async () =>
   await sleep(1500);
   assert.equal(emails().length, afterFirst);
   assert.equal((await leadsOf(other.session_id)).length, 1);
+
+  // Something else in the same chat (an order after leaving details) is its own lead, and the team hears of it.
+  await say(other, raw64("pass_request_to_team", { about: "order", name: "Otieno", phone: "0722 333 444", request: "Two T-Bone Steaks delivered to Bustani Apartments 2A" }));
+  await eventually(() => emails().find((email) => /An order to arrange/.test(email.subject) && /Two T-Bone Steaks/.test(email.text)), "the order reaches the team too");
+  const both = await leadsOf(other.session_id);
+  assert.equal(both.length, 2, JSON.stringify(both));
+  assert.equal(both.find((lead) => lead.kind === "lead").interest, "Takeaway nyama choma for four", "the first lead keeps its own request");
+
+  // A request type the tool doesn't know is titled plainly, never with an object's own names.
+  const odd = await openChat();
+  await say(odd, "Baraka, 0744 555 666");
+  await say(odd, raw64("pass_request_to_team", { about: "constructor", name: "Baraka", phone: "0744 555 666", request: "A table for twelve on the terrace" }));
+  const plain = await eventually(() => emails().find((email) => /A table for twelve/.test(email.text)), "the request reaches the team");
+  assert.match(plain.subject, /\] A customer request$/);
 });
 
 test("a removed address, and a person who switched alert emails off, get nothing more", async () => {
@@ -138,6 +152,11 @@ test("with call to order, Zaina gives the number and the till, and the reply kee
   const reply = await say(await openChat(), `TEST:say64 ${b64("The T-Bone Steak is on the menu. To order, call 0712 345 678 and pay by M-Pesa Till 123456 before it's sent out.")}`);
   assert.match(reply, /0712 345 678/);
   assert.match(reply, /123456/);
+
+  // With no number of its own and only a number shown on the page, that's the one she gives, and the reply keeps it.
+  assert.equal((await staff("PATCH", "/settings", { contactPhone: null, contactPhoneDisplay: "0700 555 666", callToOrder: { phone: null, upfront: false, note: null } })).status, 200);
+  assert.ok(await told("call 0700 555 666 to place the order."));
+  assert.match(await say(await openChat(), `TEST:say64 ${b64("To order, call 0700 555 666.")}`), /0700 555 666/);
 
   // Switched off, she passes orders on again.
   assert.equal((await staff("PATCH", "/settings", { callToOrder: null })).status, 200);
