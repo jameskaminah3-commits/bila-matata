@@ -6,6 +6,10 @@
 //                      reservations, appointments (booked here), and things
 //                      its team arranges (transfers, activities, orders,
 //                      jobs). A hotel can have several.
+//   Call to order      orders aren't taken in the chat (Starter): the number
+//                      customers call, M-Pesa first if the business asks for
+//                      it, and a note in its words. Zaina quotes the menu,
+//                      then tells them how to order.
 //   Describe it        the owner writes how they work; Zaina drafts the
 //                      settings from their words; the owner checks each item,
 //                      fills in what's missing and approves. Nothing is saved
@@ -13,9 +17,9 @@
 //
 // On the Setup page while a business sets up, and in Settings → What you offer.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, businessPath } from "../api.ts";
-import { atLeast, type OfferView, type Role } from "../types.ts";
+import { atLeast, type OfferView, type Role, type Settings } from "../types.ts";
 import { Button, ErrorLine, Field, Message, useAction, useLoad } from "../ui.tsx";
 
 type Capability = { key: string; quote: string };
@@ -50,6 +54,7 @@ export function OfferSetup(props: { businessId: string; role: Role; onChanged?: 
   return (
     <div className="stack">
       {offer.data ? <WhatYouOffer businessId={props.businessId} offer={offer.data} manager={manager} onSaved={changed} /> : <ErrorLine error={offer.error} />}
+      {offer.data?.enabled.includes("orders") && !offer.data.books.orders ? <CallToOrderCard businessId={props.businessId} manager={manager} /> : null}
       <RunTheBusiness businessId={props.businessId} manager={manager} onChanged={() => props.onChanged?.()} />
       {manager && offer.data ? <DescribeYourBusiness businessId={props.businessId} offer={offer.data} onApplied={changed} /> : null}
     </div>
@@ -95,6 +100,71 @@ function WhatYouOffer(props: { businessId: string; offer: OfferView; manager: bo
             await api("PUT", businessPath(props.businessId, "/capabilities"), { enabled });
             props.onSaved();
           }, "Saved. Zaina works this way from her next message.")}>Save what you offer</Button>
+        </div>
+      ) : null}
+      <Message message={action.message} />
+    </section>
+  );
+}
+
+/**
+ * How customers order when the chat doesn't take orders: they call. Zaina
+ * quotes the menu, gives this number and, if asked for, the till to pay
+ * before the order goes out. The till is the one under Settings → Business.
+ */
+function CallToOrderCard(props: { businessId: string; manager: boolean }) {
+  const loaded = useLoad(() => api<{ settings: Settings }>("GET", businessPath(props.businessId, "/settings")).then((result) => result.settings), [props.businessId]);
+  const [on, setOn] = useState(false);
+  const [phone, setPhone] = useState("");
+  const [upfront, setUpfront] = useState(false);
+  const [note, setNote] = useState("");
+  const action = useAction();
+  useEffect(() => {
+    const saved = loaded.data?.callToOrder ?? null;
+    setOn(Boolean(saved));
+    setPhone(saved?.phone ?? "");
+    setUpfront(saved?.upfront ?? false);
+    setNote(saved?.note ?? "");
+  }, [loaded.data]);
+  if (!loaded.data) return <ErrorLine error={loaded.error} />;
+  const settings = loaded.data;
+  const pay = settings.venuePayment;
+  const payTo = pay?.till ? `M-Pesa Till ${pay.till}` : pay?.paybill ? `M-Pesa Paybill ${pay.paybill}${pay.account ? `, account ${pay.account}` : ""}` : null;
+  const number = phone.trim() || settings.contactPhoneDisplay || settings.contactPhone || null;
+  const preview = `To order, call ${number ?? "[your number]"}${upfront ? `, and pay before it's sent out${payTo ? ` by ${payTo}` : " by M-Pesa"}` : ""}.${note.trim() ? ` ${note.trim()}` : ""}`;
+  const save = () => void action.run(async () => {
+    await api("PATCH", businessPath(props.businessId, "/settings"), { callToOrder: on ? { phone: phone.trim() || null, upfront, note: note.trim() || null } : null });
+    await loaded.reload();
+  }, on ? "Saved. From her next message, Zaina sends customers who want to order to this number." : "Off. Zaina passes orders to your team again.");
+  return (
+    <section className="card stack-tight" data-testid="call-to-order">
+      <h2>Orders by phone</h2>
+      <p className="small muted">On the Starter plan Zaina doesn't take orders in the chat. Switch this on and, when a customer wants delivery or takeaway, she quotes your menu prices and tells them to call you to order, instead of passing the order on and leaving them waiting.</p>
+      <label className="offer-option">
+        <input type="checkbox" checked={on} disabled={!props.manager} onChange={(event) => setOn(event.target.checked)} data-testid="call-to-order-on" />
+        <span><strong>Customers call to order</strong></span>
+      </label>
+      {on ? (
+        <>
+          <Field label="Number to call" hint={settings.contactPhoneDisplay || settings.contactPhone ? `Leave empty to use your contact number, ${settings.contactPhoneDisplay || settings.contactPhone}.` : "Your contact number isn't set (Settings → Business): put the number to call here."}>
+            <input value={phone} inputMode="tel" placeholder={settings.contactPhoneDisplay || settings.contactPhone || "0712 345 678"} disabled={!props.manager} onChange={(event) => setPhone(event.target.value)} data-testid="call-to-order-phone" />
+          </Field>
+          <label className="offer-option">
+            <input type="checkbox" checked={upfront} disabled={!props.manager} onChange={(event) => setUpfront(event.target.checked)} data-testid="call-to-order-upfront" />
+            <span>
+              <strong>Pay by M-Pesa before we send it out</strong>
+              <span className="small muted block">{payTo ? `Zaina gives your ${payTo}.` : "Add your till or Paybill under Settings → Business → How guests pay at your place, so Zaina can give it. Until then she says you'll give the number on the call."}</span>
+            </span>
+          </label>
+          <Field label="In your words (optional)" hint="Up to 200 characters, such as where you deliver and how long it takes.">
+            <input value={note} maxLength={200} placeholder="We deliver within Wang'uru for KSh 100. Takeaway is ready in 30 minutes." disabled={!props.manager} onChange={(event) => setNote(event.target.value)} data-testid="call-to-order-note" />
+          </Field>
+          <p className="small"><span className="muted">Zaina says, after quoting the prices:</span> “{preview}”</p>
+        </>
+      ) : null}
+      {props.manager ? (
+        <div className="actions start">
+          <Button kind="primary" busy={action.busy} onClick={save}>Save</Button>
         </div>
       ) : null}
       <Message message={action.message} />

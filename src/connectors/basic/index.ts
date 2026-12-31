@@ -13,8 +13,8 @@ import { personaLine, personaRole } from "../../engine/persona.ts";
 import { Type, type FunctionDeclaration } from "@google/genai";
 import { getBusinessSettings } from "../../businesses/settings.ts";
 import { customerMessages } from "../../conversations/store.ts";
-import { leads, type Business, type ChatLanguage } from "../../db/schema.ts";
-import { inBusiness } from "../../db/tenant.ts";
+import type { Business, ChatLanguage } from "../../db/schema.ts";
+import { saveChatLead } from "../../leads/open-lead.ts";
 import { resolveCustomerContact, sharesPhoneNumber, textArg } from "../../engine/tool-args.ts";
 import type { BusinessConnector, TeamEvent, ToolContext } from "../types.ts";
 
@@ -65,7 +65,8 @@ export async function createLead(args: any, context: ToolContext) {
     };
   }
   const spot = await sessionSpot(context.business.id, context.sessionId).catch(() => null);
-  const [row] = await inBusiness((db) => db.insert(leads).values({
+  // One lead per chat: giving the details again updates it, and the team is alerted once (leads/open-lead.ts).
+  const saved = await saveChatLead({
     businessId: context.business.id,
     sessionId: context.sessionId,
     spot,
@@ -74,8 +75,10 @@ export async function createLead(args: any, context: ToolContext) {
     phone: phoneTyped,
     interest: textArg(args?.interest) || null,
     notes: textArg(args?.notes) || null,
-  }).returning({ id: leads.id }));
-  return { ok: true, lead_id: row.id };
+  }, ["lead", "request"]);
+  return saved.merged
+    ? { ok: true, lead_id: saved.id, added_to_earlier: true, next_step: "This chat's details were already with the team: they're updated, and the team isn't alerted again." }
+    : { ok: true, lead_id: saved.id };
 }
 
 export const basicConnector: BusinessConnector = {

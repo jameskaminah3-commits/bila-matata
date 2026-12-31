@@ -44,6 +44,13 @@ export type BusinessTier = (typeof businessTiers)[number];
 export const chatsOnTier = (tier?: BusinessTier | null): boolean => tier !== "menu";
 /** How guests pay at the business's place: an M-Pesa Buy Goods till, or a Paybill and its account, and the name M-Pesa shows. */
 export type VenuePayment = { till: string | null; paybill: string | null; account: string | null; name: string | null };
+/**
+ * How customers order when orders aren't taken in the chat (Starter): they
+ * call the business. The number to call (its contact phone when not set),
+ * whether it asks for M-Pesa payment before sending an order out (its till
+ * or Paybill from venuePayment), and a short note in its own words.
+ */
+export type CallToOrder = { phone: string | null; upfront: boolean; note: string | null };
 
 /** Who the Menu plan is for: restaurants, bars (a general business) and hotels; not salons or custom systems. */
 export const menuPlanFits = (type: BusinessType): boolean => type === "restaurant" || type === "guesthouse" || type === "general";
@@ -287,6 +294,8 @@ export const businessSettings = pgTable("business_settings", {
   titleFont: text("title_font").$type<"classic" | "roman" | "elegant" | "modern">().notNull().default("classic"),
   /** How guests pay at the business's place (migration 0046): shown on its page and table cards. Only the owner sets it. */
   venuePayment: jsonb("venue_payment").$type<VenuePayment>(),
+  /** How customers order by phone when the chat doesn't take orders (migration 0061). */
+  callToOrder: jsonb("call_to_order").$type<CallToOrder>(),
   /** What guests who scan a stay's poster are offered (the business's own words, up to 100 characters). */
   stayPerk: text("stay_perk"),
   /** The words on its posters for stays, in its own voice (each optional; the defaults fill the rest). */

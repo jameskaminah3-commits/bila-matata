@@ -5,14 +5,17 @@
 //
 //   pass_request_to_team   the customer wants something the business
 //                          doesn't list (an event, a custom order, a special
-//                          arrangement): their request and details go to the
-//                          team, who decide
+//                          arrangement), or something its team arranges (an
+//                          order to deliver, a transfer): their request and
+//                          details go to the team, who decide
 //   schedule_callback      the customer wants a call at a time they choose:
 //                          the team sees it in Leads and is reminded when
 //                          it's due
 //
 // Both are leads (kind request or callback), so they sit with the rest in
-// Leads. Only details the customer typed are kept.
+// Leads. Only details the customer typed are kept. A chat leaves one of each:
+// passing it on again updates it, and the team is alerted once
+// (leads/open-lead.ts).
 
 import { sessionSpot } from "../frontdoor/spot.ts";
 import { Type, type FunctionDeclaration } from "@google/genai";
@@ -26,16 +29,25 @@ import { leads, type Business } from "../db/schema.ts";
 import { inBusiness } from "../db/tenant.ts";
 import { addExtras, type ExtraContext, type ExtraTool } from "../engine/extras.ts";
 import { resolveCustomerContact, sharesPhoneNumber, textArg } from "../engine/tool-args.ts";
+import { saveChatLead } from "./open-lead.ts";
 
 export const PASS_REQUEST = "pass_request_to_team";
 export const SCHEDULE_CALLBACK = "schedule_callback";
 
+/** What a passed-on request is about, and the title the team's alert gets for it. */
+const REQUEST_TITLES = {
+  order: "An order to arrange",
+  arrangement: "A request to arrange",
+  unlisted: "A request for something you don't list",
+} as const;
+
 const requestDeclaration: FunctionDeclaration = {
   name: PASS_REQUEST,
-  description: "Pass the team a request for something the business doesn't list or your tools can't do (an event, a custom order, a special arrangement, a product or service not in the information). Use it instead of saying no. Only with details the customer typed.",
+  description: "Pass the team a request for something the business doesn't list or your tools can't do (an event, a custom order, a special arrangement, a product or service not in the information), or something its team arranges. Use it instead of saying no. Only with details the customer typed. Once per chat: if they add to it or correct it, pass the whole request again and it updates the one already passed.",
   parameters: {
     type: Type.OBJECT,
     properties: {
+      about: { type: Type.STRING, enum: Object.keys(REQUEST_TITLES), description: "order: food or products the business lists, to deliver, take away or collect. arrangement: something else the business lists that its team arranges (a transfer, an activity, a booking). unlisted: something the business doesn't list." },
       name: { type: Type.STRING, description: "The customer's name exactly as they typed it." },
       phone: { type: Type.STRING, description: "Their phone number exactly as they typed it." },
       email: { type: Type.STRING, description: "Their email exactly as they typed it, if they gave one." },
@@ -92,14 +104,19 @@ async function passRequest(args: any, context: ExtraContext) {
   const when = textArg(args?.when).slice(0, 120);
   const budget = textArg(args?.budget).slice(0, 120);
   const notes = [when && `When: ${when}`, budget && `Budget: ${budget} (the customer's words)`].filter(Boolean).join("\n") || null;
+  const about = textArg(args?.about) as keyof typeof REQUEST_TITLES;
   const spot = await sessionSpot(context.business.id, context.sessionId).catch(() => null);
-  const [row] = await inBusiness((db) => db.insert(leads).values({
+  const saved = await saveChatLead({
     businessId: context.business.id, sessionId: context.sessionId, kind: "request",
     name: contact.name, email: contact.email, phone: contact.phone, interest: request, notes, spot,
-  }).returning({ id: leads.id }), context.business.id);
-  void alertTeam(context.business, { kind: "lead", leadId: row.id, sessionId: context.sessionId, title: "A request for something you don't list", summary: `${contact.name} asks: ${request}${when ? ` (${when})` : ""}.`.slice(0, 300) })
+  }, ["request", "lead"]);
+  if (saved.merged) {
+    return { ok: true, lead_id: saved.id, added_to_earlier: true, next_step: "This chat's request was already with the team: it's updated with this, and they aren't alerted again. Tell the customer you've added it. Don't promise it can be done, a price or a time." };
+  }
+  const title = REQUEST_TITLES[about] ?? "A customer request";
+  void alertTeam(context.business, { kind: "lead", leadId: saved.id, sessionId: context.sessionId, title, summary: `${contact.name} asks: ${request}${when ? ` (${when})` : ""}.`.slice(0, 300) })
     .catch((error) => console.error("[leads] request alert failed:", error));
-  return { ok: true, lead_id: row.id, next_step: "Tell the customer you've passed their request to the team, who will get back to them. Don't promise it can be done, a price or a time." };
+  return { ok: true, lead_id: saved.id, next_step: "Tell the customer you've passed their request to the team, who will get back to them. Don't promise it can be done, a price or a time." };
 }
 
 async function scheduleCallback(args: any, context: ExtraContext) {
@@ -120,15 +137,18 @@ async function scheduleCallback(args: any, context: ExtraContext) {
   if (!callAt && !whenText) return { ok: false, error: "when_required", message: "Ask when they'd like the call." };
   const topic = textArg(args?.topic).slice(0, 200) || null;
   const spot = await sessionSpot(business.id, context.sessionId).catch(() => null);
-  const [row] = await inBusiness((db) => db.insert(leads).values({
+  const saved = await saveChatLead({
     businessId: business.id, sessionId: context.sessionId, kind: "callback", spot,
     name: contact.name, email: contact.email, phone: contact.phone, interest: topic,
     callbackAt: callAt, callbackWindow: whenText || null,
-  }).returning({ id: leads.id }), business.id);
+  }, ["callback"]);
   const when = callAt ? slotTime(callAt, business.timeZone) : whenText;
-  void alertTeam(business, { kind: "lead", leadId: row.id, sessionId: context.sessionId, title: "A customer wants a call back", summary: `Call ${contact.name} on ${contact.phone} ${callAt ? "on" : ""} ${when}${topic ? ` about ${topic}` : ""}.`.replace(/\s+/g, " ").slice(0, 300) })
+  if (saved.merged) {
+    return { ok: true, lead_id: saved.id, call_at: when, added_to_earlier: true, next_step: `The call back this chat already arranged is now ${callAt ? "on " : ""}${when}, and the team isn't alerted twice. Tell the customer the team will call them then.` };
+  }
+  void alertTeam(business, { kind: "lead", leadId: saved.id, sessionId: context.sessionId, title: "A customer wants a call back", summary: `Call ${contact.name} on ${contact.phone} ${callAt ? "on" : ""} ${when}${topic ? ` about ${topic}` : ""}.`.replace(/\s+/g, " ").slice(0, 300) })
     .catch((error) => console.error("[leads] callback alert failed:", error));
-  return { ok: true, lead_id: row.id, call_at: when, next_step: `Tell the customer the team will call them ${callAt ? "on" : ""} ${when}. Don't promise a particular person.`.replace(/\s+/g, " ") };
+  return { ok: true, lead_id: saved.id, call_at: when, next_step: `Tell the customer the team will call them ${callAt ? "on" : ""} ${when}. Don't promise a particular person.`.replace(/\s+/g, " ") };
 }
 
 const TOOLS: ExtraTool[] = [
@@ -138,6 +158,7 @@ const TOOLS: ExtraTool[] = [
 
 const GUIDANCE = `\n\nWhen the answer is "we don't do that" or "not through me":
 - If the customer wants something the business doesn't list or your tools can't do, don't stop at no: offer to pass their request to the team (${PASS_REQUEST}) with their name and number. Never promise it can be done.
+- Pass a chat's request on once. If they add to it or change it, pass the whole request again: it updates the one the team has.
 - If they'd like a phone call at a particular time, arrange it (${SCHEDULE_CALLBACK}) with the date and time on the business's clock.`;
 
 export function registerLeadExtras(): void {

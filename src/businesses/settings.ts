@@ -6,7 +6,7 @@
 // security) and cached briefly.
 
 import { eq } from "drizzle-orm";
-import { businessSettings, cardDesigns, qrDestinations, type BusinessSettings, type CardDesign, type CardDetails, type QrDestination, type StayPosterWords, type VenuePayment, posterMarkers, type PosterMarker } from "../db/schema.ts";
+import { businessSettings, cardDesigns, qrDestinations, type BusinessSettings, type CardDesign, type CardDetails, type QrDestination, type StayPosterWords, type VenuePayment, type CallToOrder, posterMarkers, type PosterMarker } from "../db/schema.ts";
 import { inBusiness } from "../db/tenant.ts";
 
 const CACHE_MS = Number(process.env.BUSINESS_CACHE_MS ?? "") || 30_000;
@@ -22,7 +22,7 @@ export async function getBusinessSettings(businessId: string): Promise<BusinessS
 
 export type SettingsPatch = Partial<Pick<BusinessSettings,
   | "displayName" | "assistantName" | "about" | "contactPhone" | "contactPhoneDisplay" | "websiteUrl" | "supportEmail"
-  | "allowedLinkHosts" | "allowedLinkHostSuffixes" | "defaultCurrency" | "widgetColor" | "widgetPosition" | "widgetGreeting" | "widgetWhatsapp" | "personaRole" | "brandTagline" | "menuStyle" | "logoHasName" | "titleFont" | "venuePayment" | "stayPerk" | "stayPoster" | "chatAvatar" | "frontDoor" | "qrDestination" | "cardDetails" | "industry" | "interview" | "websiteSync" | "capabilities" | "widgetSeen" | "catalogueFeed" | "orderSettings" | "customerRecognition" | "outreach">>;
+  | "allowedLinkHosts" | "allowedLinkHostSuffixes" | "defaultCurrency" | "widgetColor" | "widgetPosition" | "widgetGreeting" | "widgetWhatsapp" | "personaRole" | "brandTagline" | "menuStyle" | "logoHasName" | "titleFont" | "venuePayment" | "callToOrder" | "stayPerk" | "stayPoster" | "chatAvatar" | "frontDoor" | "qrDestination" | "cardDetails" | "industry" | "interview" | "websiteSync" | "capabilities" | "widgetSeen" | "catalogueFeed" | "orderSettings" | "customerRecognition" | "outreach">>;
 
 const TEXT_FIELDS = ["displayName", "assistantName", "about", "contactPhone", "contactPhoneDisplay", "websiteUrl", "supportEmail"] as const;
 const HOST_PATTERN = /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/;
@@ -115,6 +115,11 @@ export function validateSettingsPatch(input: Record<string, unknown>): { ok: tru
     if (!checked.ok) return { ok: false, error: checked.error };
     patch.venuePayment = checked.value;
   }
+  if ("callToOrder" in input) {
+    const checked = checkCallToOrder(input.callToOrder);
+    if (!checked.ok) return { ok: false, error: checked.error };
+    patch.callToOrder = checked.value;
+  }
   if ("logoHasName" in input) {
     if (typeof input.logoHasName !== "boolean") return { ok: false, error: "logoHasName is true or false" };
     patch.logoHasName = input.logoHasName;
@@ -197,10 +202,32 @@ export function replyRulesFor(settings: BusinessSettings | null): { allowedHosts
   return {
     allowedHosts: [...new Set([...(settings?.allowedLinkHosts ?? []), ...(siteHost ? [siteHost] : [])])],
     allowedHostSuffixes: settings?.allowedLinkHostSuffixes ?? [],
-    officialPhones: settings?.contactPhone ? [settings.contactPhone] : [],
+    // Its contact phone, and the number customers call to order (when it has its own).
+    officialPhones: [settings?.contactPhone, settings?.callToOrder?.phone].filter((value): value is string => Boolean(value)),
     // Its own M-Pesa till or Paybill (and account), as it shows them on its menu and cards: given with orders paid on delivery.
     officialNumbers: [settings?.venuePayment?.till, settings?.venuePayment?.paybill, settings?.venuePayment?.account].filter((value): value is string => Boolean(value)),
   };
+}
+
+/**
+ * How customers order by phone: { phone, upfront, note }, or null for off.
+ * The phone is optional (the contact phone is used), 9 to 15 digits with an
+ * optional +; the note is up to 200 characters of plain text.
+ */
+export function checkCallToOrder(input: unknown): { ok: true; value: CallToOrder | null } | { ok: false; error: string } {
+  if (input === null) return { ok: true, value: null };
+  if (!input || typeof input !== "object" || Array.isArray(input)) return { ok: false, error: "callToOrder is { phone, upfront, note } or null" };
+  const body = input as Record<string, unknown>;
+  const phone = typeof body.phone === "string" ? body.phone.trim().replace(/\s+/g, " ") : body.phone ?? null;
+  if (phone !== null && phone !== "" && (typeof phone !== "string" || !/^\+?[\d ()-]{9,22}$/.test(phone) || !/^\+?\d{9,15}$/.test(phone.replace(/[ ()-]/g, "")))) {
+    return { ok: false, error: "The number to call to order doesn't look right: use digits, like 0712 345 678." };
+  }
+  if (body.upfront !== undefined && typeof body.upfront !== "boolean") return { ok: false, error: "callToOrder.upfront is true or false" };
+  const note = typeof body.note === "string" ? body.note.trim().replace(/\s+/g, " ") : body.note ?? null;
+  if (note !== null && note !== "" && (typeof note !== "string" || note.length > 200 || /[\u0000-\u001f<>]/.test(note))) {
+    return { ok: false, error: "The note for ordering is up to 200 characters of plain text." };
+  }
+  return { ok: true, value: { phone: (phone as string | null) || null, upfront: body.upfront === true, note: (note as string | null) || null } };
 }
 
 /**

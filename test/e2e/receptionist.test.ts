@@ -153,7 +153,7 @@ test("something not listed goes to the team as a request, with the customer's ow
   const refused = await say(chat, raw64("pass_request_to_team", { name: "Halima", phone: "0700111222", request: "A wedding for 80 guests on the lawn" }));
   assert.match(refused, /name|number/i, "details the customer didn't type aren't used");
   await say(chat, "I'm Halima Said, 0700 111 222. We're planning our wedding.");
-  await say(chat, raw64("pass_request_to_team", { name: "Halima Said", phone: "0700 111 222", request: "A wedding for 80 guests on the lawn", when: "next March", budget: "about 500k" }));
+  await say(chat, raw64("pass_request_to_team", { about: "unlisted", name: "Halima Said", phone: "0700 111 222", request: "A wedding for 80 guests on the lawn", when: "next March", budget: "about 500k" }));
   const lead = (await staff("GET", "/leads?status=open", undefined, "agent")).body.leads.find((row: any) => row.kind === "request");
   assert.ok(lead, "it's in Leads");
   assert.deepEqual([lead.name, lead.phone, lead.interest], ["Halima Said", "0700 111 222", "A wedding for 80 guests on the lawn"]);

@@ -4,6 +4,7 @@
 //
 //   GET /v1/staff/businesses/:businessId/capabilities   viewer
 //       → { enabled, chosen, industry, books, catalog: [{ key, label, what, module, usual, primary }] }
+//         (books.orders: orders are taken in the chat, on the Full plan; otherwise by phone or passed on)
 //   PUT /v1/staff/businesses/:businessId/capabilities   manager
 //       { enabled: ["rooms", "tables", …] }
 //
@@ -12,7 +13,7 @@
 import type { Express, NextFunction, Request, Response } from "express";
 import type { PlatformConfig } from "../config.ts";
 import { getBusinessSettings, updateBusinessSettings } from "../businesses/settings.ts";
-import type { Business } from "../db/schema.ts";
+import { booksOnTier, type Business } from "../db/schema.ts";
 import { defaultIndustry } from "../engine/playbooks.ts";
 import { requireBusinessRole, requireStaff, staffOf } from "../staff/auth.ts";
 import { bookingModules, CAPABILITIES, capabilitiesOf, capabilityKeys, cleanCapabilities, usualCapabilities } from "./catalog.ts";
@@ -28,7 +29,7 @@ export async function capabilitiesView(business: Business) {
     chosen: Boolean(settings?.capabilities),
     industry,
     // What is booked here (Full plan), and what Zaina passes to the team.
-    books: { rooms: modules.rooms, services: modules.slotKinds.includes("service"), tables: modules.slotKinds.includes("table") },
+    books: { rooms: modules.rooms, services: modules.slotKinds.includes("service"), tables: modules.slotKinds.includes("table"), orders: booksOnTier(business.tier) && enabled.includes("orders") },
     catalog: capabilityKeys.map((key) => ({
       key,
       label: CAPABILITIES[key].label,

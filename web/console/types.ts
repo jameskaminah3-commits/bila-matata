@@ -121,9 +121,13 @@ export type Report = {
 /** How guests pay at the place: an M-Pesa Buy Goods till, or a Paybill and its account, and the name M-Pesa shows. */
 export type VenuePayment = { till: string | null; paybill: string | null; account: string | null; name: string | null };
 
+/** How customers order by phone when the chat doesn't take orders (Starter). */
+export type CallToOrder = { phone: string | null; upfront: boolean; note: string | null };
+
 export type Settings = {
   /** Shown on the business's page and printed table cards; only the owner changes it. */
   venuePayment?: VenuePayment | null;
+  callToOrder?: CallToOrder | null;
   displayName: string;
   assistantName: string;
   /** Her role on the team; empty means one that fits the business. */
@@ -469,7 +473,7 @@ export type Billing = {
 };
 
 /** What a business offers through Zaina (capabilities) and what is booked here. */
-export type Books = { rooms: boolean; services: boolean; tables: boolean };
+export type Books = { rooms: boolean; services: boolean; tables: boolean; orders?: boolean };
 export type OfferView = {
   enabled: string[];
   chosen: boolean;

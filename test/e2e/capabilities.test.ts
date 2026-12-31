@@ -101,7 +101,7 @@ test("a hotel with a restaurant, a spa and transfers: the tools of each, and onl
   const set = await staff("coral", "PUT", "/capabilities", { enabled: ["transfers", "tables", "rooms", "appointments"] });
   assert.equal(set.status, 200, JSON.stringify(set.body));
   assert.deepEqual(set.body.enabled, ["rooms", "tables", "appointments", "transfers"]);
-  assert.deepEqual(set.body.books, { rooms: true, services: true, tables: true });
+  assert.deepEqual(set.body.books, { rooms: true, services: true, tables: true, orders: false });
   assert.equal((await staff("coral", "PUT", "/capabilities", { enabled: ["rooms", "casino"] })).status, 400);
 
   const week = Object.fromEntries(["0", "1", "2", "3", "4", "5", "6"].map((day) => [day, [["08:00", "22:00"]]]));
